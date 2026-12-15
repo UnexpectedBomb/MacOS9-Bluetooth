@@ -38,6 +38,7 @@
 #include <MacTypes.h>
 #include <Files.h>
 #include <Folders.h>
+#include <Script.h>      /* smSystemScript: not implied by Universal 3.4.x */
 #include <MacMemory.h>
 
 #include <string.h>
