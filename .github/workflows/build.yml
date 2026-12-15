@@ -44,7 +44,7 @@ jobs:
               tc=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
               cmake -S . -B /tmp/build -DCMAKE_TOOLCHAIN_FILE="$tc"
               cmake --build /tmp/build
-              cp /tmp/build/USBBluetoothSupport-v*.bin out/USB-Bluetooth-Support.bin
+              cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
             '
           ls -l out
 
