@@ -1,0 +1,56 @@
+name: build
+
+on:
+  push:
+    branches: [ibook-g4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Retro68 toolchain, pinned by digest.
+  RETRO68_IMAGE: ghcr.io/autc04/retro68@sha256:7cbeb20da2ce29a726011cc0b6aac8ebf32a56b5ceac66ed19447a7cefc54ed1
+  # Apple's MPW 3.5 GM image (Universal Interfaces): the URL and hash Retro68's own nix/universal.nix uses.
+  MPW_URL: https://web.archive.org/web/20210309154524/https://staticky.com/mirrors/ftp.apple.com/developer/Tool_Chest/Core_Mac_OS_Tools/MPW_etc./MPW-GM_Images/MPW-GM.img.bin
+  MPW_SHA256: 99bbfa95bb9800c8ffc572fce6d72e561f012331c5c623fa45f732502b6fa872
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host tests
+        run: bash tests/run-tests.sh
+
+      - name: Download Apple interfaces
+        run: |
+          mkdir -p "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl -fsSL --retry 5 --retry-all-errors -o MPW-GM.img.bin "$MPW_URL"
+          echo "$MPW_SHA256  MPW-GM.img.bin" | sha256sum -c
+
+      - name: Build
+        run: |
+          mkdir -p out
+          docker run --rm \
+            -v "$PWD:/root" \
+            -v "$RUNNER_TEMP/dl/MPW-GM.img.bin:/tmp/mpw/MPW-GM.img.bin:ro" \
+            -e INTERFACES=universal \
+            -e INTERFACESFILE=/tmp/mpw/MPW-GM.img.bin \
+            "$RETRO68_IMAGE" bash -euxc '
+              tc=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
+              cmake -S . -B /tmp/build -DCMAKE_TOOLCHAIN_FILE="$tc"
+              cmake --build /tmp/build
+              cp /tmp/build/USBBluetoothSupport-v*.bin out/USB-Bluetooth-Support.bin
+            '
+          ls -l out
+
+      # MacBinary file: decode with StuffIt Expander on Mac OS 9.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluetooth-${{ github.sha }}
+          path: out/*.bin
+          if-no-files-found: error

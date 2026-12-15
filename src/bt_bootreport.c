@@ -79,6 +79,10 @@ int BT_DecodeHidReport(const unsigned char *p, unsigned short len,
 
     if (p == 0 || out == 0) return 0;
 
+    /* A Magic Mouse 2 report is A1 12 + 7 bytes, the same length as framed boot. Read
+     * as a keyboard it holds Shift+Control (0x12) down and types its deltas. */
+    if (len == 9 && p[0] == HIDP_DATA_INPUT && p[1] == BT_RID_MAGIC_MOUSE) return 0;
+
     /* ⚠ NO LONGER DISJOINT BY LENGTH, AND THAT CHANGED IN 14.0 -- read this before
      * adding a form. Two accepted forms are now 10 bytes long, so the table is disjoint
      * by length OR BY THE FRAMING BYTE. That is safe here, and only here, because in
@@ -362,6 +366,20 @@ int BT_DecodeMouseReport(const unsigned char *p, unsigned short len,
     short                payload;
 
     if (p == 0 || out == 0) return 0;
+
+    /* Magic Mouse 2 (004C:0269), from its report descriptor as Tiger reads it:
+     * A1 12 | buttons | X16 LE | Y16 LE | 2 pad. */
+    if (len == 9 && p[0] == HIDP_DATA_INPUT && p[1] == BT_RID_MAGIC_MOUSE) {
+        out->buttons  = (unsigned char)(p[2] & 0x03);
+        out->dx       = (short)(p[3] | ((unsigned short)p[4] << 8));
+        out->dy       = (short)(p[5] | ((unsigned short)p[6] << 8));
+        out->wheel    = 0;
+        out->hasWheel = 0;
+        return 1;
+    }
+
+    /* Its battery report, A1 90 flags percent, is 4 bytes and would pass as motion. */
+    if (len == 4 && p[0] == HIDP_DATA_INPUT && p[1] == BT_RID_MAGIC_BATTERY) return 0;
 
     if (len == 4 && p[0] == HIDP_DATA_INPUT) {
         r = p + 1; payload = 3;              /* framed, no wheel */

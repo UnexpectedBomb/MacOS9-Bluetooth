@@ -4173,6 +4173,20 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
         {
         unsigned long clCid =
             (unsigned long)hid_subevent_connection_closed_get_hid_cid(packet);
+        /* A device can vanish with something held down, and nothing else would ever
+         * send the release: it stays stuck until a restart. */
+        {
+            short sl = HidDevSlotForCid(clCid);
+            if (sl >= 0 && gHidDev[sl].isMouse) BT_InjectMouse(0, 0, 0, 0);
+            if (sl >= 0 && gHidDev[sl].isKeyboard) {
+                BTHidReport none;
+                unsigned short evs[BT_MAX_KEY_EVENTS];
+                int k, ne;
+                memset(&none, 0, sizeof(none));
+                ne = BT_KeyEvents(&gKeyState, &none, evs, BT_MAX_KEY_EVENTS);
+                for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
+            }
+        }
         HidDevRelease(clCid);
         gBhClosed++;
         gBhClosedMs = hal_time_ms();
