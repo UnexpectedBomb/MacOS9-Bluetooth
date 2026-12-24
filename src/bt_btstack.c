@@ -1974,6 +1974,18 @@ static void BhRecordReport(unsigned long cid,
                 gMouseAbsDx += (unsigned long)(mo.dx < 0 ? -mo.dx : mo.dx);
                 gMouseAbsDy += (unsigned long)(mo.dy < 0 ? -mo.dy : mo.dy);
                 BT_InjectMouse(mo.dx, mo.dy, mo.buttons, mo.wheel);
+            } else if (n == 4 && rep[0] == 0xA1 && rep[1] == BT_RID_MAGIC_BATTERY) {
+                /* Magic Mouse 2 battery: A1 90 flags percent, sent unasked. It does not
+                 * answer the GET_REPORT the scheduler uses. Published on a change only,
+                 * because each publish costs a file write. */
+                short sl = HidDevSlotForCid(cid);
+                unsigned long hi, lo;
+                if (rep[3] <= 100 && HidDevAddrAt(sl, &hi, &lo)
+                    && gHidDev[sl].batPct != (unsigned long)rep[3]) {
+                    gHidDev[sl].batPct = (unsigned long)rep[3];
+                    gHidDev[sl].batHs  = 0x100UL;
+                    BT_BatteryNote(hi, lo, rep, n, (unsigned long)hal_time_ms());
+                }
             } else {
                 /* ⚠ THE ASSUMPTION'S OWN ALARM. A 5-byte 0xA1 report whose byte 1 is not
                  * 0x02 means the report-ID reading does not hold for this device. */
@@ -2860,6 +2872,13 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         break;
 
     case HCI_EVENT_AUTHENTICATION_COMPLETE:
+        /* A module that keeps its own link keys authenticates without asking us for one,
+         * so db_get_link_key never runs. Success here proves the bond just as well. */
+        if (hci_event_authentication_complete_get_status(packet) == 0) {
+            hci_connection_t *ac = hci_connection_for_handle(
+                hci_event_authentication_complete_get_connection_handle(packet));
+            if (ac != NULL) BT_LinkKeyConfirm(ac->address);
+        }
 #if kHidOutgoingConnect
         /* ★★★★★★ THE OUTGOING HID CONNECT, ON AN EVENT THAT DEMONSTRABLY FIRES.
          *

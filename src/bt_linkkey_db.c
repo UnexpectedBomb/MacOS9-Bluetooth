@@ -489,6 +489,13 @@ int BT_LinkKeyFindByAddr(unsigned long hi, unsigned long lo,
     return 0;
 }
 
+/* Interrupt level: a table lookup and one store. */
+void BT_LinkKeyConfirm(const unsigned char *addr6)
+{
+    BTLinkKeyEntry *e = find_entry((unsigned char *)addr6);
+    if (e != NULL) e->handedOut = 1;
+}
+
 int BT_LinkKeyCapture(const unsigned char *addr6, const unsigned char *key16,
                       unsigned char type)
 {
