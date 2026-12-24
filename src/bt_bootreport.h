@@ -71,10 +71,6 @@
 #define BT_RID_MAGIC_MOUSE       0x12
 #define BT_RID_MAGIC_BATTERY     0x90
 
-/* Report IDs of the 8BitDo SN30 Pro (2DC8:6101). */
-#define BT_RID_PAD               0x03
-#define BT_RID_PAD_BATTERY       0x06
-
 /* ---- the decoded boot keyboard report ------------------------------------------ */
 #define BT_BOOT_MAX_KEYS 6
 
@@ -295,20 +291,6 @@ void BT_KeyStateInit(BTKeyState *st);
  * never being releasable. */
 int BT_KeyEvents(BTKeyState *st, const BTHidReport *cur,
                  unsigned short *events, int maxEvents);
-
-/* A gamepad report as the keyboard report that plays the same keys, for BT_KeyEvents
- * with a BTKeyState of its own. Returns 0 and leaves *out alone if it is not one.
- *
- * 8BitDo SN30 Pro, from its descriptor as Leopard reads it:
- *     A1 03 | hat (0..7 clockwise from up, else centred) | X Y Z Rz | brake accel |
- *     buttons 1..16, LSB first
- *
- *     d-pad, left stick  arrows      L   Shift    R   Tab
- *     A  Return                      L2  Z        R2  X
- *     B  Space                       Select  Escape
- *     X  Option   Y  Control         Start   P
- */
-int BT_DecodeGamepad(const unsigned char *p, unsigned short len, BTHidReport *out);
 
 /* ================================================================================
  *  THE BOOT MOUSE, for the A1015.

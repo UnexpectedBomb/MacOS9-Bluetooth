@@ -74,7 +74,7 @@ FILES = ARGV or ['src/bt_probe.c', 'src/bt_hci_m1.c',
                  # audit does not walk is the blind spot reference_static_audit_blind_spots
                  # warns about, and "obviously safe" is how a file stays unaudited until
                  # it stops being safe.
-                 'src/bt_bootreport.c',
+                 'src/bt_bootreport.c', 'src/bt_padmap.c',
                  # ⚠⚠ M5's INJECTOR, AND IT IS THE FILE THIS AUDIT MATTERS MOST FOR.
                  # It writes low memory and calls PostEvent / KeyTranslate / TickCount
                  # from SECONDARY INTERRUPT LEVEL. That is legal -- Apple's own OS 9 USB

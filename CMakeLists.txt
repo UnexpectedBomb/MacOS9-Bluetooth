@@ -36,6 +36,8 @@ add_library(OS9BTProbe SHARED
     src/bt_bootreport.c
     # ⚠ Also dependency-free, also host-tested. See src/bt_hidident.h.
     src/bt_hidident.c
+    # Also dependency-free and host-tested: gamepad report descriptors.
+    src/bt_padmap.c
     # M5 step 2c: the Toolbox half of injection. ⚠ NOT host-testable, deliberately
     # thin -- everything provable off-target lives in bt_bootreport.c instead.
     src/bt_inject.c

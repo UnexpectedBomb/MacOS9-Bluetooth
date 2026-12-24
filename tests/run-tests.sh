@@ -18,7 +18,7 @@ fail=0
 for t in test_*.c; do
     name="${t%.c}"
     # Every dependency-free source the tests may link against goes here.
-    if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c 2>"$OUT/$name.cc"; then
+    if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c ../src/bt_padmap.c 2>"$OUT/$name.cc"; then
         echo "=== $name: COMPILE FAILED"
         cat "$OUT/$name.cc"
         fail=1

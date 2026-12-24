@@ -354,55 +354,6 @@ int BT_KeyEvents(BTKeyState *st, const BTHidReport *cur,
     return n;
 }
 
-/* ---- the gamepad --------------------------------------------------------------- */
-int BT_DecodeGamepad(const unsigned char *p, unsigned short len, BTHidReport *out)
-{
-    /* Bit order is the wire's. Usages 0xE0..0xE7 are modifiers; 0 is unassigned. */
-    static const unsigned char kPadKey[16] = {
-        0x28, 0x2C, 0,    0xE2,     /* A Return, B Space, -, X Option           */
-        0xE0, 0,    0xE1, 0x2B,     /* Y Control, -, L Shift, R Tab             */
-        0x1D, 0x1B, 0x29, 0x13,     /* L2 Z, R2 X, Select Escape, Start P       */
-        0,    0,    0,    0         /* Home, L3, R3, -                          */
-    };
-    unsigned char  hat, up, down, left, right;
-    unsigned short buttons;
-    BTHidReport    r;
-    short          i;
-
-    if (p == 0 || out == 0) return 0;
-    if (len != 11 || p[0] != HIDP_DATA_INPUT || p[1] != BT_RID_PAD) return 0;
-
-    hat   = (unsigned char)(p[2] & 0x0F);
-    up    = (unsigned char)(hat == 7 || hat == 0 || hat == 1 || p[4] < 0x40);
-    right = (unsigned char)((hat >= 1 && hat <= 3) || p[3] > 0xC0);
-    down  = (unsigned char)((hat >= 3 && hat <= 5) || p[4] > 0xC0);
-    left  = (unsigned char)((hat >= 5 && hat <= 7) || p[3] < 0x40);
-    buttons = (unsigned short)(p[9] | ((unsigned short)p[10] << 8));
-
-    r.mods = 0;
-    r.nKeys = 0;
-    r.rollover = 0;
-    r.consumer = 0;
-    r.consumerRaw = 0;
-    r.hasConsumer = 0;
-    for (i = 0; i < BT_BOOT_MAX_KEYS; i++) r.keys[i] = 0;
-
-    /* Directions first: a full key array then drops a button, never a direction.
-     * Opposite ones, d-pad against stick, cancel out. */
-    if (up && !down)    r.keys[r.nKeys++] = 0x52;
-    if (down && !up)    r.keys[r.nKeys++] = 0x51;
-    if (left && !right) r.keys[r.nKeys++] = 0x50;
-    if (right && !left) r.keys[r.nKeys++] = 0x4F;
-    for (i = 0; i < 16; i++) {
-        unsigned char k = kPadKey[i];
-        if ((buttons & (1U << i)) == 0 || k == 0) continue;
-        if (k >= 0xE0) r.mods |= (unsigned char)(1 << (k - 0xE0));
-        else if (r.nKeys < BT_BOOT_MAX_KEYS) r.keys[r.nKeys++] = k;
-    }
-    *out = r;
-    return 1;
-}
-
 /* ---- the boot mouse ------------------------------------------------------------
  *
  * See bt_bootreport.h for the accepted forms, why length 4 is disambiguated by byte 0,
@@ -427,8 +378,8 @@ int BT_DecodeMouseReport(const unsigned char *p, unsigned short len,
         return 1;
     }
 
-    /* A gamepad's battery report, A1 06 percent, would pass as bare boot motion with the
-     * button held. No boot mouse sends A1 as its button byte. */
+    /* Three bytes starting A1 are a report ID and one byte of data, such as a gamepad's
+     * battery level: no boot mouse sends A1 as its button byte. */
     if (len == 3 && p[0] == HIDP_DATA_INPUT) return 0;
 
     /* Its battery report, A1 90 flags percent, is 4 bytes and would pass as motion. */

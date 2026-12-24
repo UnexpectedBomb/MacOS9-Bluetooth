@@ -1,0 +1,158 @@
+/* Host test for bt_padmap.c: descriptors of real shapes, and damaged ones. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/bt_padmap.h"
+
+static int fails;
+static void ok(int c, const char *what)
+{
+    printf("  %s %s\n", c ? "ok  " : "FAIL", what);
+    if (!c) fails++;
+}
+static int has(const BTHidReport *r, unsigned char k)
+{
+    int i;
+    for (i = 0; i < r->nKeys; i++) if (r->keys[i] == k) return 1;
+    return 0;
+}
+
+/* 8BitDo SN30 Pro, as Leopard read it from the pad. */
+static const unsigned char kSN30[] = {
+    0x05,0x01,0x09,0x05,0xa1,0x01,0x85,0x03,0x05,0x01,0x15,0x00,0x25,0x07,0x46,0x3b,0x01,
+    0x95,0x01,0x75,0x04,0x65,0x14,0x09,0x39,0x81,0x42,0x75,0x01,0x95,0x04,0x81,0x01,0x15,
+    0x00,0x26,0xff,0x00,0x09,0x30,0x09,0x31,0x09,0x32,0x09,0x35,0x95,0x04,0x75,0x08,0x81,
+    0x02,0x05,0x02,0x15,0x00,0x26,0xff,0x00,0x09,0xc4,0x09,0xc5,0x95,0x02,0x75,0x08,0x81,
+    0x02,0x05,0x09,0x19,0x01,0x29,0x10,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x10,0x81,0x02,
+    0x06,0x00,0xff,0x85,0x04,0x09,0x23,0x75,0x08,0x95,0x1f,0x81,0x03,0x06,0x00,0xff,0x85,
+    0x06,0x09,0x23,0x95,0x3f,0xb1,0x02,0x05,0x06,0x09,0x20,0x15,0x00,0x25,0x64,0x75,0x08,
+    0x95,0x01,0x81,0x02,0x05,0x0f,0x09,0x70,0x85,0x05,0x15,0x00,0x25,0x64,0x75,0x08,0x95,
+    0x04,0x91,0x02,0xc0
+};
+/* The PlayStation 4 shape: ID 1, four sticks, 4-bit hat, 14 buttons. A1 + 10 bytes, the
+ * same length and ID as an A1016 keyboard report. */
+static const unsigned char kPS4[] = {
+    0x05,0x01,0x09,0x05,0xa1,0x01,0x85,0x01,0x09,0x30,0x09,0x31,0x09,0x32,0x09,0x35,0x15,
+    0x00,0x26,0xff,0x00,0x75,0x08,0x95,0x04,0x81,0x02,0x09,0x39,0x15,0x00,0x25,0x07,0x75,
+    0x04,0x95,0x01,0x81,0x42,0x05,0x09,0x19,0x01,0x29,0x0e,0x15,0x00,0x25,0x01,0x75,0x01,
+    0x95,0x0e,0x81,0x02,0x75,0x06,0x95,0x01,0x81,0x01,0x05,0x01,0x09,0x33,0x09,0x34,0x15,
+    0x00,0x26,0xff,0x00,0x75,0x08,0x95,0x02,0x81,0x02,0xc0
+};
+/* No report ID, signed two-bit axes, ten buttons, and 255 written in one byte elsewhere. */
+static const unsigned char kTiny[] = {
+    0x05,0x01,0x09,0x04,0xa1,0x01,0x15,0xff,0x25,0x01,0x75,0x02,0x95,0x02,0x09,0x30,0x09,
+    0x31,0x81,0x02,0x75,0x04,0x95,0x01,0x81,0x01,0x05,0x09,0x19,0x01,0x29,0x0a,0x15,0x00,
+    0x25,0x01,0x75,0x01,0x95,0x0a,0x81,0x02,0xc0
+};
+static const unsigned char kSlip[] = {      /* X, Y with 15 00 25 FF */
+    0x05,0x01,0x09,0x05,0xa1,0x01,0x15,0x00,0x25,0xff,0x75,0x08,0x95,0x02,0x09,0x30,0x09,
+    0x31,0x81,0x02,0xc0
+};
+static const unsigned char kMouse[] = {
+    0x05,0x01,0x09,0x02,0xa1,0x01,0x15,0x81,0x25,0x7f,0x75,0x08,0x95,0x02,0x09,0x30,0x09,
+    0x31,0x81,0x06,0xc0
+};
+
+int main(void)
+{
+    BTPadMap m, slip;
+    BTHidReport r, r2;
+    const unsigned char *d;
+    unsigned short n;
+    int i;
+
+    printf("=== 8BitDo SN30 Pro\n");
+    ok(BT_PadMapParse(kSN30, sizeof kSN30, &m) == 1, "parsed");
+    ok(m.nButtons == 16 && m.hat.bit == 0 && m.x.bit == 8 && m.y.bit == 16
+       && m.button[0].bit == 56 && m.battery.reportId == 6, "layout");
+    {
+        unsigned char p[11] = { 0xA1,3,8,0x80,0x7F,0x80,0x80,0,0,0,0 };
+        unsigned char b[3] = { 0xA1,6,0x5E }, v[33] = { 0xA1,4 };
+        BTMouseReport mo;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 0 && r.mods == 0, "at rest");
+        p[2] = 1;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 2 && has(&r,0x52) && has(&r,0x4F), "up-right");
+        p[2] = 0x0F; p[3] = 0; p[4] = 0xFF;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 2 && has(&r,0x50) && has(&r,0x51), "stick");
+        p[2] = 2;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 1 && has(&r,0x51), "opposites cancel");
+        p[2] = 8; p[3] = p[4] = 0x80; p[9] = 0x01; p[10] = 0x08;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 2 && has(&r,0x28) && has(&r,0x13), "A, Start");
+        p[9] = 0x58; p[10] = 0;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 0
+           && r.mods == (BT_MOD_LCTRL|BT_MOD_LSHIFT|BT_MOD_LALT), "Y L X");
+        p[2] = 1; p[9] = p[10] = 0xFF;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == BT_BOOT_MAX_KEYS && has(&r,0x52), "all held");
+        ok(BT_PadBattery(&m, b, 3) == 94 && BT_PadBattery(&m, p, 11) == -1, "battery");
+        ok(!BT_PadDecode(&m, b, 3, &r) && !BT_PadDecode(&m, v, 33, &r), "other reports");
+        ok(!BT_DecodeMouseReport(b, 3, &mo), "battery is not mouse motion");
+        ok(BT_PadDecode(&m, p, 4, &r), "a short report gives what it holds");
+    }
+
+    printf("=== PlayStation 4 shape\n");
+    ok(BT_PadMapParse(kPS4, sizeof kPS4, &m) == 1 && m.nButtons == 14
+       && m.hat.bit == 32 && m.button[0].bit == 36, "layout");
+    {
+        unsigned char p[11] = { 0xA1,1,0x80,0x80,0x80,0x80,0x08,0,0,0,0 };
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 0 && r.mods == 0, "at rest");
+        p[6] = 0x28;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 1 && has(&r,0x2C), "Cross is Space");
+        p[6] = 0x08; p[7] = 0x20;
+        ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 1 && has(&r,0x13), "Options is P");
+    }
+
+    printf("=== small and odd\n");
+    ok(BT_PadMapParse(kTiny, sizeof kTiny, &m) == 1, "no report ID");
+    {
+        unsigned char p[4] = { 0xA1,0x0D,0x02,0 };     /* X = 1, Y = -1, button 2 */
+        ok(BT_PadDecode(&m, p, 4, &r) && r.nKeys == 3 && has(&r,0x4F) && has(&r,0x52)
+           && has(&r,0x2C), "signed axes");
+        p[1] = 0; p[2] = 0;
+        ok(BT_PadDecode(&m, p, 4, &r) && r.nKeys == 0, "centred");
+    }
+    ok(BT_PadMapParse(kSlip, sizeof kSlip, &slip) == 1 && slip.x.max == 255, "maximum FF is 255");
+    ok(BT_PadMapParse(kMouse, sizeof kMouse, &m) == 0, "a mouse is not a pad");
+    ok(BT_PadMapParse(kSN30, 0, &m) == 0, "empty");
+
+    printf("=== the SDP wrapper\n");
+    {
+        unsigned char a[sizeof kSN30 + 8];
+        unsigned short s = sizeof kSN30;
+        a[0] = 0x35; a[1] = (unsigned char)(s + 6);
+        a[2] = 0x35; a[3] = (unsigned char)(s + 4);
+        a[4] = 0x08; a[5] = 0x22; a[6] = 0x25; a[7] = (unsigned char)s;
+        memcpy(a + 8, kSN30, s);
+        n = BT_PadFindDescriptor(a, (unsigned short)sizeof a, &d);
+        ok(n == s && memcmp(d, kSN30, s) == 0, "found");
+        for (i = 0; i < (int)sizeof a; i++)
+            if (BT_PadFindDescriptor(a, (unsigned short)i, &d) != 0) break;
+        ok(i == (int)sizeof a, "cut short: refused at every length");
+    }
+
+    /* Built with the address sanitizer: a read out of bounds stops the test. */
+    printf("=== damaged descriptors\n");
+    srand(1);
+    for (i = 0; i < 300000; i++) {
+        const unsigned char *src = (i & 1) ? kSN30 : kPS4;
+        unsigned short len = (unsigned short)((i & 1) ? sizeof kSN30 : sizeof kPS4);
+        unsigned short cut = (unsigned short)(1 + rand() % len);
+        unsigned char *t = malloc(cut), *p;
+        int k, w = 1 + rand() % 40;
+        memcpy(t, src, cut);
+        for (k = rand() % 6; k > 0; k--) t[rand() % cut] = (unsigned char)rand();
+        p = malloc((size_t)w);
+        for (k = 0; k < w; k++) p[k] = (unsigned char)rand();
+        p[0] = 0xA1;
+        if (BT_PadMapParse(t, cut, &m)) {
+            if (BT_PadDecode(&m, p, (unsigned short)w, &r2) && r2.nKeys > BT_BOOT_MAX_KEYS) fails++;
+            if (BT_PadBattery(&m, p, (unsigned short)w) > 100) fails++;
+        }
+        (void)BT_PadFindDescriptor(t, cut, &d);
+        free(t); free(p);
+    }
+    ok(1, "300000 survived");
+
+    if (fails) { printf("\n%d FAILURE(S)\n", fails); return 1; }
+    printf("\nall padmap tests passed\n");
+    return 0;
+}
