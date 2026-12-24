@@ -45,6 +45,12 @@ jobs:
               cmake -S . -B /tmp/build -DCMAKE_TOOLCHAIN_FILE="$tc"
               cmake --build /tmp/build
               cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
+              cmake -S cpanel -B /tmp/panel -DCMAKE_TOOLCHAIN_FILE="$tc"
+              cmake --build /tmp/panel
+              cp /tmp/panel/Bluetooth.bin out/Bluetooth-Control-Panel.bin
+              cmake -S csm -B /tmp/csm -DCMAKE_TOOLCHAIN_FILE="$tc"
+              cmake --build /tmp/csm
+              cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin
             '
           ls -l out
 

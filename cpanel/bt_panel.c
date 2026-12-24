@@ -1218,10 +1218,19 @@ static short CodOpen(Boolean create)
  * ⚠ Defined ABOVE CodSave/CodLoad on purpose: CodLoad calls it, and C needs it declared
  * first. It was briefly placed next to CodRemember, which reads better and does not
  * compile. */
+/* Major class 5, neither keyboard nor pointer, minor device 1 (joystick) or 2 (gamepad).
+ * The driver plays these as keyboard keys, so they are drivable. Same test as its CodIsPad. */
+static Boolean CodIsPad(unsigned long cod)
+{
+    unsigned long kind = (cod >> 2) & 0x0FUL;
+    return (Boolean)(((cod >> 8) & 0x1FUL) == 5 && (cod & 0xC0UL) == 0
+                     && (kind == 1 || kind == 2));
+}
+
 static Boolean CodIsDrivable(unsigned long cod)
 {
     if (((cod >> 8) & 0x1F) != 5) return false;      /* not a Peripheral */
-    return (Boolean)((cod & 0xC0UL) != 0);           /* keyboard and/or pointer */
+    return (Boolean)((cod & 0xC0UL) != 0 || CodIsPad(cod));   /* keyboard, pointer, pad */
 }
 
 /* ---- DEVICE NICKNAMES, v15.3 ------------------------------------------------
@@ -1935,6 +1944,7 @@ static const char *NameForCoD(unsigned long cod)
         if ((minor & 0x30) == 0x10) return "Bluetooth Keyboard";
         if ((minor & 0x30) == 0x20) return "Bluetooth Mouse";
         if ((minor & 0x30) == 0x30) return "Keyboard/Mouse";
+        if (CodIsPad(cod)) return ((minor & 0x0F) == 1) ? "Joystick" : "Gamepad";
         return "Bluetooth Peripheral";
     }
     /* ★ AUDIO, BY MINOR CLASS -- and this is a discriminator, not decoration.

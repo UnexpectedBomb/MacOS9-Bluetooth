@@ -285,16 +285,25 @@ static short AddDev(BTCsmState *st, unsigned long hi, unsigned long lo)
  * whoever happened to answer this session, so ordering by it would shuffle the menu
  * under the user. Failure is silent: we simply list nothing and still show state. */
 /* ⭐ CAN WE ACTUALLY DRIVE THIS? Peripheral major class AND a keyboard (0x40) or
- * pointing-device (0x80) minor bit. A peripheral with neither is a joystick, gamepad or
- * digitizer -- no decoder in this product handles those. The full rationale is beside
+ * pointing-device (0x80) minor bit, or a joystick or gamepad. Anything else (a digitizer,
+ * say) has no decoder in this product. The full rationale is beside
  * KindName, which decodes the same bits for display.
  *
  * ⚠ Defined HERE, above LoadDevices, because that is what calls it. Placing it next to
  * KindName read better and did not compile. */
+/* Major class 5, neither keyboard nor pointer, minor device 1 (joystick) or 2 (gamepad).
+ * The driver plays these as keyboard keys, so they are drivable. Same test as its CodIsPad. */
+static Boolean CodIsPad(unsigned long cod)
+{
+    unsigned long kind = (cod >> 2) & 0x0FUL;
+    return (Boolean)(((cod >> 8) & 0x1FUL) == 5 && (cod & 0xC0UL) == 0
+                     && (kind == 1 || kind == 2));
+}
+
 static Boolean KindIsDrivable(unsigned long cod)
 {
     if (((cod >> 8) & 0x1F) != 5) return false;      /* not a Peripheral */
-    return (Boolean)((cod & 0xC0UL) != 0);           /* keyboard and/or pointer */
+    return (Boolean)((cod & 0xC0UL) != 0 || CodIsPad(cod));   /* keyboard, pointer, pad */
 }
 
 static void LoadDevices(BTCsmState *st)
@@ -728,8 +737,8 @@ static void SavePrefs(BTCsmState *st)
 /* (KindIsDrivable is defined above LoadDevices, which calls it.)
  *
  * ⭐ CAN WE ACTUALLY DRIVE THIS? Peripheral major class AND a keyboard (0x40) or
- * pointing-device (0x80) minor bit. A peripheral with neither is a joystick, gamepad or
- * digitizer -- no decoder here handles those.
+ * pointing-device (0x80) minor bit, or a joystick or gamepad. Anything else (a digitizer,
+ * say) has no decoder here.
  *
  * ⚠⚠ THE CSM NEEDS ITS OWN COPY OF THIS TEST, and 1.9 shipped without one. Driver 14.6
  * added the same filter to the SCANNER, which stops new undrivable devices entering a
@@ -757,6 +766,7 @@ static const char *KindName(unsigned long cod)
         if (minor == 0x40) return "Keyboard";
         if (minor == 0x80) return "Mouse";
         if (minor == 0xC0) return "Keyboard and mouse";
+        if (CodIsPad(cod)) return (((cod >> 2) & 0x0FUL) == 1) ? "Joystick" : "Gamepad";
         return "Peripheral";
     }
     case 6: return "Imaging device";
