@@ -64,5 +64,5 @@ resource 'vers' (1) {
 resource 'vers' (2) {
     0x18, 0x70, finalStage, 0x00, verUS,
     "18.7",
-    "OS 9 Bluetooth 18.7 ibook3"
+    "OS 9 Bluetooth 18.7 ibook4"
 };

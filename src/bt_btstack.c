@@ -1701,6 +1701,7 @@ typedef struct {
     bd_addr_t     addr;
     unsigned long isKeyboard;   /* learned from the first report that decodes     */
     unsigned long isMouse;
+    unsigned long isPad;
     unsigned long reports;
     unsigned char batDone;      /* v15.2: battery chain has been run for this device */
     unsigned long conHandle;    /* v15.5: HCI handle, so Mode_Change can be attributed */
@@ -1771,6 +1772,7 @@ static void HidDevClaim(unsigned long cid, const bd_addr_t addr)
             for (k = 0; k < 6; k++) gHidDev[i].addr[k] = addr[k];
             gHidDev[i].isKeyboard = 0;
             gHidDev[i].isMouse    = 0;
+            gHidDev[i].isPad      = 0;
             gHidDev[i].reports    = 0;
             gHidDev[i].batDone    = 0;   /* a device that returns gets a fresh reading */
             gHidDev[i].conHandle  = 0;
@@ -1902,6 +1904,8 @@ static void BT_HidOutFallbackArm(void)
 }
 #endif
 
+static BTKeyState gPadState;      /* its own, so a pad never releases a keyboard's keys */
+
 static void BhRecordReport(unsigned long cid,
                            const unsigned char *rep, unsigned short n)
 {
@@ -1943,7 +1947,15 @@ static void BhRecordReport(unsigned long cid,
          * instead of another round of guessing. */
         if ((gHidDecodeRc & 0xFFUL) == 0) {
             BTMouseReport mo;
-            if (BT_DecodeMouseReport(rep, n, &mo)) {
+            BTHidReport   pad;
+            if (BT_DecodeGamepad(rep, n, &pad)) {
+                unsigned short evs[BT_MAX_KEY_EVENTS];
+                int k, ne;
+                short sl = HidDevSlotForCid(cid);
+                if (sl >= 0) { gHidDev[sl].isPad = 1; gHidDev[sl].reports++; }
+                ne = BT_KeyEvents(&gPadState, &pad, evs, BT_MAX_KEY_EVENTS);
+                for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
+            } else if (BT_DecodeMouseReport(rep, n, &mo)) {
                 /* ⭐ THE DEVICE TOLD US WHAT IT IS. Roles are learned here rather than
                  * looked up from a class of device, so the label can never disagree with
                  * the data actually arriving on this cid. */
@@ -1974,15 +1986,18 @@ static void BhRecordReport(unsigned long cid,
                 gMouseAbsDx += (unsigned long)(mo.dx < 0 ? -mo.dx : mo.dx);
                 gMouseAbsDy += (unsigned long)(mo.dy < 0 ? -mo.dy : mo.dy);
                 BT_InjectMouse(mo.dx, mo.dy, mo.buttons, mo.wheel);
-            } else if (n == 4 && rep[0] == 0xA1 && rep[1] == BT_RID_MAGIC_BATTERY) {
-                /* Magic Mouse 2 battery: A1 90 flags percent, sent unasked. It does not
-                 * answer the GET_REPORT the scheduler uses. Published on a change only,
-                 * because each publish costs a file write. */
+            } else if (rep[0] == 0xA1
+                       && ((n == 4 && rep[1] == BT_RID_MAGIC_BATTERY)
+                        || (n == 3 && rep[1] == BT_RID_PAD_BATTERY))) {
+                /* A battery level sent unasked: Magic Mouse 2 (A1 90 flags percent) or the
+                 * gamepad (A1 06 percent). Published on a change only, because each
+                 * publish costs a file write. */
                 short sl = HidDevSlotForCid(cid);
+                unsigned char pct = rep[n - 1];
                 unsigned long hi, lo;
-                if (rep[3] <= 100 && HidDevAddrAt(sl, &hi, &lo)
-                    && gHidDev[sl].batPct != (unsigned long)rep[3]) {
-                    gHidDev[sl].batPct = (unsigned long)rep[3];
+                if (pct <= 100 && HidDevAddrAt(sl, &hi, &lo)
+                    && gHidDev[sl].batPct != (unsigned long)pct) {
+                    gHidDev[sl].batPct = (unsigned long)pct;
                     gHidDev[sl].batHs  = 0x100UL;
                     BT_BatteryNote(hi, lo, rep, n, (unsigned long)hal_time_ms());
                 }
@@ -2494,7 +2509,10 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
              * marker idiom as the pairing flag, no rebuild needed to test, and invisible
              * to anyone who has not deliberately created it. */
             {
-                int drivable = (rmaj == BT_PICK_PERIPHERAL && (rcod & 0xC0UL) != 0);
+                /* Minor device 1 is a joystick, 2 a gamepad. */
+                unsigned long kind = (rcod >> 2) & 0x0FUL;
+                int drivable = (rmaj == BT_PICK_PERIPHERAL
+                                && ((rcod & 0xC0UL) != 0 || kind == 1 || kind == 2));
                 if (!drivable && !gShowAllDevices) {
                     gInqFiltered++;
                     BT_StackPoll((unsigned long)hci_get_state());
@@ -4197,12 +4215,13 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
         {
             short sl = HidDevSlotForCid(clCid);
             if (sl >= 0 && gHidDev[sl].isMouse) BT_InjectMouse(0, 0, 0, 0);
-            if (sl >= 0 && gHidDev[sl].isKeyboard) {
+            if (sl >= 0 && (gHidDev[sl].isKeyboard || gHidDev[sl].isPad)) {
                 BTHidReport none;
                 unsigned short evs[BT_MAX_KEY_EVENTS];
                 int k, ne;
                 memset(&none, 0, sizeof(none));
-                ne = BT_KeyEvents(&gKeyState, &none, evs, BT_MAX_KEY_EVENTS);
+                ne = BT_KeyEvents(gHidDev[sl].isPad ? &gPadState : &gKeyState, &none,
+                                  evs, BT_MAX_KEY_EVENTS);
                 for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
             }
         }
