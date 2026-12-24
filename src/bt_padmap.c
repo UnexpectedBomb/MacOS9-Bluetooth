@@ -180,6 +180,14 @@ int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
         || map->x.bit != BT_PAD_NO_FIELD || map->dpad[0].bit != BT_PAD_NO_FIELD;
 }
 
+unsigned short BT_PadCollect(unsigned char *buf, unsigned short cap, unsigned short at,
+                             unsigned short len, unsigned char byte)
+{
+    if (at >= cap) return 0;
+    buf[at] = byte;
+    return (unsigned short)((len != 0 && (unsigned long)at + 1 == len) ? len : 0);
+}
+
 /* The value is a sequence of { type 0x22, string } sequences. Returns the header's size,
  * 0 if it is not a sequence or string that fits. */
 static unsigned short ElementHeader(const unsigned char *p, unsigned short len,

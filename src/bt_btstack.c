@@ -1798,16 +1798,14 @@ static void pad_sdp_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t
     if (type != HCI_EVENT_PACKET) return;
 
     switch (hci_event_packet_get_type(packet)) {
-    case SDP_EVENT_QUERY_ATTRIBUTE_VALUE: {
-        uint16_t at  = sdp_event_query_attribute_byte_get_data_offset(packet);
-        uint16_t len = sdp_event_query_attribute_byte_get_attribute_length(packet);
+    case SDP_EVENT_QUERY_ATTRIBUTE_VALUE:
         if (sdp_event_query_attribute_byte_get_attribute_id(packet)
-                != BLUETOOTH_ATTRIBUTE_HID_DESCRIPTOR_LIST
-            || gPadAttrLen != 0 || len > kPadAttrBytes || at >= len) break;
-        gPadAttr[at] = sdp_event_query_attribute_byte_get_data(packet);
-        if (at + 1 == len) gPadAttrLen = len;
+                == BLUETOOTH_ATTRIBUTE_HID_DESCRIPTOR_LIST && gPadAttrLen == 0)
+            gPadAttrLen = BT_PadCollect(gPadAttr, kPadAttrBytes,
+                sdp_event_query_attribute_byte_get_data_offset(packet),
+                sdp_event_query_attribute_byte_get_attribute_length(packet),
+                sdp_event_query_attribute_byte_get_data(packet));
         break;
-    }
     case SDP_EVENT_QUERY_COMPLETE:
         for (i = 0; i < kHidDevSlots; i++) {
             const unsigned char *desc;

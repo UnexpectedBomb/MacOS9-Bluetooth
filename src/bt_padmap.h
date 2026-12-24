@@ -31,6 +31,12 @@ typedef struct {
  * with a direction control or a button. */
 int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map);
 
+/* Collects an SDP attribute value from the bytes BTstack hands out one at a time: byte `at`
+ * of a value `len` long. BTstack reports len 0 until the value's own header has gone by, so
+ * those first bytes must be kept without it. Returns len on the last byte, else 0. */
+unsigned short BT_PadCollect(unsigned char *buf, unsigned short cap, unsigned short at,
+                             unsigned short len, unsigned char byte);
+
 /* Finds the descriptor inside the value of SDP attribute 0x0206, HIDDescriptorList.
  * Returns its length and points *desc at it, or returns 0. */
 unsigned short BT_PadFindDescriptor(const unsigned char *attr, unsigned short len,

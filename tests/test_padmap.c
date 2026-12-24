@@ -88,6 +88,11 @@ int main(void)
         ok(!BT_DecodeMouseReport(b, 3, &mo), "battery is not mouse motion");
         ok(BT_PadDecode(&m, p, 4, &r), "a short report gives what it holds");
     }
+    {   /* Measured on the wire: 12 bytes, one more than the descriptor declares. */
+        unsigned char p[12] = { 0xA1,3,0x0F,0x80,0x80,0x80,0x80,0,0,0x02,0,0x64 };
+        ok(BT_PadDecode(&m, p, 12, &r) && r.nKeys == 1 && has(&r,0x2C) && r.mods == 0,
+           "the 12-byte report it really sends");
+    }
 
     printf("=== PlayStation 4 shape\n");
     ok(BT_PadMapParse(kPS4, sizeof kPS4, &m) == 1 && m.nButtons == 14
@@ -127,6 +132,21 @@ int main(void)
         for (i = 0; i < (int)sizeof a; i++)
             if (BT_PadFindDescriptor(a, (unsigned short)i, &d) != 0) break;
         ok(i == (int)sizeof a, "cut short: refused at every length");
+
+        /* As sdp_client.c delivers it: the length reads 0 for the two header bytes. */
+        {
+            unsigned char got[sizeof a], tiny[16];
+            unsigned short done = 0, early = 0;
+            for (i = 0; i < (int)sizeof a; i++) {
+                unsigned short l = (unsigned short)(i < 2 ? 0 : sizeof a);
+                done = BT_PadCollect(got, sizeof got, (unsigned short)i, l, a[i]);
+                if (done != 0 && i + 1 < (int)sizeof a) early = 1;
+                if (BT_PadCollect(tiny, sizeof tiny, (unsigned short)i, l, a[i]) != 0) early = 1;
+            }
+            ok(done == sizeof a && !early, "collected whole, and not when it does not fit");
+            n = BT_PadFindDescriptor(got, done, &d);
+            ok(n == s && BT_PadMapParse(d, n, &m) == 1 && m.nButtons == 16, "and usable");
+        }
     }
 
     /* Built with the address sanitizer: a read out of bounds stops the test. */
