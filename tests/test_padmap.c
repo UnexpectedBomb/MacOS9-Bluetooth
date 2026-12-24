@@ -94,6 +94,28 @@ int main(void)
            "the 12-byte report it really sends");
     }
 
+    {   /* The second stick: Z and Rz here. */
+        unsigned char p[12] = { 0xA1,3,0x0F,0x80,0x80,0xFF,0x80,0,0,0,0,0x64 };
+        BTPadPointer s;
+        short dx, dy;
+        long sum = 0;
+        memset(&s, 0, sizeof s);
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.x == 0 && m.stick == -1, "held at connect: waits");
+        p[5] = 0x84;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.x == 0 && s.y == 0 && m.stick == 0, "at rest");
+        p[5] = 0xFF; p[6] = 0;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.x == 256 && s.y == -256, "right and up");
+        for (i = 0; i < 100; i++) { BT_PadPointerMove(&s, 10, &dx, &dy); sum += dx; }
+        ok(sum == 1600, "full speed over a second, fractions kept");
+        p[5] = 0xA0; p[6] = 0x80;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.x > 0 && s.x < 16 && s.y == 0, "slow near the centre");
+        p[10] = 0x40;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.click == 1, "pressed in");
+        ok(BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == 0, "and types nothing");
+        p[1] = 6;
+        ok(!BT_PadPointerRead(&m, p, 3, &s) && s.click == 1, "another report leaves it");
+    }
+
     printf("=== PlayStation 4 shape\n");
     ok(BT_PadMapParse(kPS4, sizeof kPS4, &m) == 1 && m.nButtons == 14
        && m.hat.bit == 32 && m.button[0].bit == 36, "layout");
@@ -104,6 +126,14 @@ int main(void)
         ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 1 && has(&r,0x2C), "Cross is Space");
         p[6] = 0x08; p[7] = 0x20;
         ok(BT_PadDecode(&m, p, 11, &r) && r.nKeys == 1 && has(&r,0x13), "Options is P");
+        {
+            BTPadPointer s;
+            BTPadMap t = m;
+            memset(&s, 0, sizeof s);
+            ok(BT_PadPointerRead(&m, p, 11, &s) && m.stick == 0, "triggers at 0: Z, Rz is the stick");
+            p[4] = p[5] = 0; p[9] = p[10] = 0x80;
+            ok(BT_PadPointerRead(&t, p, 11, &s) && t.stick == 1, "and the reverse layout");
+        }
     }
 
     printf("=== small and odd\n");
@@ -166,6 +196,15 @@ int main(void)
         if (BT_PadMapParse(t, cut, &m)) {
             if (BT_PadDecode(&m, p, (unsigned short)w, &r2) && r2.nKeys > BT_BOOT_MAX_KEYS) fails++;
             if (BT_PadBattery(&m, p, (unsigned short)w) > 100) fails++;
+            {
+                BTPadPointer s;
+                short dx, dy;
+                memset(&s, 0, sizeof s);
+                (void)BT_PadPointerRead(&m, p, (unsigned short)w, &s);
+                if (s.x < -256 || s.x > 256 || s.y < -256 || s.y > 256) fails++;
+                BT_PadPointerMove(&s, 999999, &dx, &dy);
+                if (dx < -240 || dx > 240 || dy < -240 || dy > 240) fails++;
+            }
         }
         (void)BT_PadFindDescriptor(t, cut, &d);
         free(t); free(p);

@@ -1768,6 +1768,12 @@ static unsigned char   gPadMapOk[kHidDevSlots], gPadTries[kHidDevSlots];
 static unsigned char   gPadAttr[kPadAttrBytes];
 static unsigned short  gPadAttrLen;              /* set once the whole value is in */
 static bd_addr_t       gPadAskAddr;
+static BTPadPointer    gPadPtr[kHidDevSlots];    /* the second stick */
+static unsigned long   gPadPtrMs[kHidDevSlots];  /* when it last moved the pointer */
+static unsigned long   gPadSeenMs[kHidDevSlots]; /* when it last sent its controls */
+static unsigned char   gPadMoving[kHidDevSlots];
+static unsigned char   gMouseHeld;               /* the mouse's buttons, without the pads' */
+static btstack_timer_source_t gPadTimer;
 
 /* Major class 5, neither keyboard nor pointer, minor device 1 (joystick) or 2 (gamepad). */
 static int CodIsPad(unsigned long cod)
@@ -1871,6 +1877,8 @@ static void HidDevClaim(unsigned long cid, const bd_addr_t addr)
             gPadMapOk[i] = 0;
             gPadTries[i] = 0;
             BT_KeyStateInit(&gPadState[i]);
+            memset(&gPadPtr[i], 0, sizeof(gPadPtr[i]));
+            gPadMoving[i] = 0;
             gHidDev[i].reports    = 0;
             /* A device that returns gets a fresh reading. A pad is not asked: it sends
              * its level by itself or not at all. */
@@ -2004,6 +2012,52 @@ static void BT_HidOutFallbackArm(void)
 }
 #endif
 
+/* The pointer has one set of buttons: a pad at rest must not let go of the mouse's. */
+static unsigned char PointerButtons(void)
+{
+    unsigned char b = gMouseHeld;
+    short i;
+    for (i = 0; i < kHidDevSlots; i++)
+        if (gHidDev[i].cid != 0 && gHidDev[i].isPad && gPadPtr[i].click) b |= 1;
+    return b;
+}
+
+/* A pad that reports only changes says nothing while its stick is held still, so a timer
+ * carries on between reports. Not for ever: one that went out of range is silent too. */
+#define kPadRepeatMs  20
+#define kPadSilentMs  2000UL
+
+static void pad_timer_handler(btstack_timer_source_t *ts);
+
+static void PadMove(short sl)
+{
+    unsigned long now = (unsigned long)hal_time_ms();
+    short dx, dy;
+
+    if (gPadPtr[sl].x == 0 && gPadPtr[sl].y == 0) { gPadMoving[sl] = 0; return; }
+    BT_PadPointerMove(&gPadPtr[sl], gPadMoving[sl] ? now - gPadPtrMs[sl] : 10UL, &dx, &dy);
+    gPadPtrMs[sl] = now;
+    gPadMoving[sl] = 1;
+    if (dx != 0 || dy != 0) BT_InjectMouse(dx, dy, PointerButtons(), 0);
+
+    btstack_run_loop_remove_timer(&gPadTimer);
+    btstack_run_loop_set_timer_handler(&gPadTimer, &pad_timer_handler);
+    btstack_run_loop_set_timer(&gPadTimer, kPadRepeatMs);
+    btstack_run_loop_add_timer(&gPadTimer);
+}
+
+static void pad_timer_handler(btstack_timer_source_t *ts)
+{
+    unsigned long now = (unsigned long)hal_time_ms();
+    short i;
+    (void)ts;
+    for (i = 0; i < kHidDevSlots; i++) {
+        if (gHidDev[i].cid == 0 || !gHidDev[i].isPad || !gPadMoving[i]) continue;
+        if (now - gPadSeenMs[i] > kPadSilentMs) { gPadMoving[i] = 0; continue; }
+        PadMove(i);
+    }
+}
+
 static void PadReport(short sl, const unsigned char *rep, unsigned short n)
 {
     BTHidReport r;
@@ -2024,6 +2078,14 @@ static void PadReport(short sl, const unsigned char *rep, unsigned short n)
         unsigned short evs[BT_MAX_KEY_EVENTS];
         int k, ne = BT_KeyEvents(&gPadState[sl], &r, evs, BT_MAX_KEY_EVENTS);
         for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
+    }
+    {
+        unsigned char was = gPadPtr[sl].click;
+        if (BT_PadPointerRead(&gPadMap[sl], rep, n, &gPadPtr[sl])) {
+            gPadSeenMs[sl] = (unsigned long)hal_time_ms();
+            if (gPadPtr[sl].click != was) BT_InjectMouse(0, 0, PointerButtons(), 0);
+            PadMove(sl);
+        }
     }
     pct = BT_PadBattery(&gPadMap[sl], rep, n);
     if (pct >= 0) BatPublish(sl, (unsigned char)pct);
@@ -2104,7 +2166,8 @@ static void BhRecordReport(unsigned long cid,
                 gMouseBtnMask |= (unsigned long)mo.buttons;
                 gMouseAbsDx += (unsigned long)(mo.dx < 0 ? -mo.dx : mo.dx);
                 gMouseAbsDy += (unsigned long)(mo.dy < 0 ? -mo.dy : mo.dy);
-                BT_InjectMouse(mo.dx, mo.dy, mo.buttons, mo.wheel);
+                gMouseHeld = mo.buttons;
+                BT_InjectMouse(mo.dx, mo.dy, PointerButtons(), mo.wheel);
             } else if (n == 4 && rep[0] == 0xA1 && rep[1] == BT_RID_MAGIC_BATTERY) {
                 /* Magic Mouse 2 battery: A1 90 flags percent, sent unasked. It does not
                  * answer the GET_REPORT the scheduler uses. */
@@ -4320,7 +4383,14 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
          * send the release: it stays stuck until a restart. */
         {
             short sl = HidDevSlotForCid(clCid);
-            if (sl >= 0 && gHidDev[sl].isMouse) BT_InjectMouse(0, 0, 0, 0);
+            if (sl >= 0 && gHidDev[sl].isMouse) {
+                gMouseHeld = 0;
+                BT_InjectMouse(0, 0, PointerButtons(), 0);
+            }
+            if (sl >= 0 && gHidDev[sl].isPad && gPadPtr[sl].click) {
+                gPadPtr[sl].click = 0;
+                BT_InjectMouse(0, 0, PointerButtons(), 0);
+            }
             if (sl >= 0 && (gHidDev[sl].isKeyboard || gHidDev[sl].isPad)) {
                 BTHidReport none;
                 unsigned short evs[BT_MAX_KEY_EVENTS];

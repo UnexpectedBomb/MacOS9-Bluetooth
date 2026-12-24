@@ -1892,7 +1892,15 @@ static void MergeBonded(void)
             if (AddrHidden(hi, lo)) continue;
             for (j = 0; j < gRowCount; j++)
                 if (gRow[j].addrHi == hi && gRow[j].addrLo == lo) { dup = true; break; }
-            if (dup) continue;
+            if (dup) {
+                /* Listed from its bond, which carries no class. The page did. */
+                if (!gRow[j].codKnown && cod != 0) {
+                    gRow[j].cod = cod;
+                    gRow[j].codKnown = true;
+                    CodRemember(hi, lo, cod);
+                }
+                continue;
+            }
             gRow[gRowCount].addrHi   = hi;
             gRow[gRowCount].addrLo   = lo;
             /* ⭐ A page carries a real class of device, so unlike an inCard row this
@@ -2284,7 +2292,7 @@ static const char *RowNameOf(const DispRow *d)
      * "Paired device" (we hold no bond) nor unknown-in-general -- and calling it
      * "Paired device" would be the panel claiming a bond it does not have, which is
      * the same lie the paired flag was kept false to avoid. */
-    if (!d->codKnown && d->inCard) return "In card's memory";
+    if (!d->codKnown && d->inCard && !d->paired) return "In card's memory";
     /* ⚠ v8.2: a paged row holds no bond of ours, so "Paired device" would be a
      * straight falsehood on it -- and it is the row the user is being asked to pair,
      * which makes that the worst possible place to claim a pairing already exists. */
@@ -2293,7 +2301,7 @@ static const char *RowNameOf(const DispRow *d)
 }
 static const char *RowKindOf(const DispRow *d)
 {
-    if (!d->codKnown && d->inCard) return "Not paired here";
+    if (!d->codKnown && d->inCard && !d->paired) return "Not paired here";
     if (!d->codKnown && d->paged)  return "Asked to connect";
     return d->codKnown ? KindForCoD(d->cod) : "Unknown";
 }

@@ -61,6 +61,10 @@ static void Control(BTPadMap *map, const Globals *g, unsigned long usage, unsign
     if (page == 0x01) {
         if (u == 0x30) SetField(&map->x, g, bit);
         else if (u == 0x31) SetField(&map->y, g, bit);
+        else if (u == 0x32) SetField(&map->second[0][0], g, bit);
+        else if (u == 0x35) SetField(&map->second[0][1], g, bit);
+        else if (u == 0x33) SetField(&map->second[1][0], g, bit);
+        else if (u == 0x34) SetField(&map->second[1][1], g, bit);
         else if (u == 0x39) SetField(&map->hat, g, bit);
         else if (u >= 0x90 && u <= 0x93) SetField(&map->dpad[u - 0x90], g, bit);
     } else if (page == 0x09 && u >= 1 && u <= BT_PAD_BUTTONS) {
@@ -88,6 +92,8 @@ int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
     for (k = 0; k < 4; k++) NoField(&map->dpad[k]);
     for (k = 0; k < BT_PAD_BUTTONS; k++) NoField(&map->button[k]);
     map->nButtons = 0;
+    for (k = 0; k < 4; k++) NoField(&map->second[k >> 1][k & 1]);
+    map->stick = -1;
 
     g.page = 0; g.lmin = 0; g.lmax = 0; g.umax = 0; g.size = 0; g.count = 0; g.id = 0;
 
@@ -328,6 +334,71 @@ int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len
     if (!any) return 0;
     *out = r;
     return 1;
+}
+
+#define kDeadZone   40          /* of 256: a stick at rest is seldom exactly centred */
+#define kFullSpeed  1600L       /* mouse counts per second with the stick at its end */
+
+/* An axis as -256..256 around its centre. Returns 0 if absent or its limits make no sense. */
+static int Axis(const BTPadField *f, const unsigned char *p, unsigned short len, long *v)
+{
+    if (f->min < -65535L || f->max > 65535L || f->max <= f->min) return 0;
+    if (!Read(f, p, len, v) || *v < f->min || *v > f->max) return 0;
+    *v = ((*v - f->min) * 2 - (f->max - f->min)) * 256 / (f->max - f->min);
+    return 1;
+}
+
+/* Slow near the centre for aiming, full speed at the end. */
+static short Speed(long v)
+{
+    long m = (v < 0) ? -v : v;
+    if (m <= kDeadZone) return 0;
+    m = (m - kDeadZone) * 256 / (256 - kDeadZone);
+    m = m * m / 256;
+    return (short)(v < 0 ? -m : m);
+}
+
+int BT_PadPointerRead(BTPadMap *map, const unsigned char *p, unsigned short len,
+                      BTPadPointer *s)
+{
+    long  v[2][2], b;
+    short i, have[2], rest[2], any = 0;
+
+    if (map == 0 || p == 0 || s == 0) return 0;
+    for (i = 0; i < 2; i++) {
+        have[i] = (short)(Axis(&map->second[i][0], p, len, &v[i][0])
+                          && Axis(&map->second[i][1], p, len, &v[i][1]));
+        rest[i] = (short)(have[i] && v[i][0] > -64 && v[i][0] < 64
+                          && v[i][1] > -64 && v[i][1] < 64);
+    }
+    if (map->stick < 0 && rest[0] != rest[1]) map->stick = (short)(rest[0] ? 0 : 1);
+    if (map->stick >= 0 && have[map->stick]) {
+        s->x = Speed(v[map->stick][0]);
+        s->y = Speed(v[map->stick][1]);
+        any = 1;
+    }
+    if (Read(&map->button[map->nButtons >= 15 ? 14 : 11], p, len, &b)) {
+        s->click = (unsigned char)(b != 0);
+        any = 1;
+    }
+    return any;
+}
+
+static short Step(long *carry, short speed, unsigned long ms)
+{
+    long n;
+    if (speed == 0) { *carry = 0; return 0; }
+    *carry += (long)speed * kFullSpeed * (long)ms;
+    n = *carry / 256000L;
+    *carry -= n * 256000L;
+    return (short)n;
+}
+
+void BT_PadPointerMove(BTPadPointer *s, unsigned long ms, short *dx, short *dy)
+{
+    if (ms > 150) ms = 150;
+    *dx = Step(&s->carryX, s->x, ms);
+    *dy = Step(&s->carryY, s->y, ms);
 }
 
 int BT_PadBattery(const BTPadMap *map, const unsigned char *p, unsigned short len)

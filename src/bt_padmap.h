@@ -25,6 +25,8 @@ typedef struct {
     BTPadField     dpad[4];                    /* up, down, right, left as single bits */
     BTPadField     button[BT_PAD_BUTTONS];     /* by HID button number, less one */
     short          nButtons;                   /* the highest one declared */
+    BTPadField     second[2][2];               /* { Z, Rz } and { Rx, Ry } */
+    short          stick;                      /* which of them is the second stick; -1 = not known yet */
 } BTPadMap;
 
 /* Fills *map from a report descriptor. Returns 0 if it describes no joystick or gamepad
@@ -50,9 +52,27 @@ unsigned short BT_PadFindDescriptor(const unsigned char *attr, unsigned short le
  *     east           Return       select          Escape
  *     west           Control      start           P
  *     north          Option
- */
+ *
+ * The second stick is the pointer's: BT_PadPointer. */
 int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len,
                  BTHidReport *out);
+
+/* The second stick, for the pointer. */
+typedef struct {
+    short         x, y;         /* speed, -256..256, right and down positive */
+    unsigned char click;        /* the stick is pressed in */
+    long          carryX, carryY;
+} BTPadPointer;
+
+/* Reads the second stick from a report. Some pads put it in Z and Rz and their analog
+ * triggers in Rx and Ry, others the reverse: the pair that rests in the middle is the stick,
+ * and until a report shows that, nothing moves. Returns 0 if the report has no controls of
+ * this kind, and then leaves *s alone. */
+int BT_PadPointerRead(BTPadMap *map, const unsigned char *p, unsigned short len,
+                      BTPadPointer *s);
+
+/* The motion for `ms` milliseconds at the current speed. Keeps the fraction for next time. */
+void BT_PadPointerMove(BTPadPointer *s, unsigned long ms, short *dx, short *dy);
 
 /* The battery level a report carries, 0..100, or -1. */
 int BT_PadBattery(const BTPadMap *map, const unsigned char *p, unsigned short len);
