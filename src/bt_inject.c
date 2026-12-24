@@ -873,7 +873,11 @@ static CursorDevicePtr CurDevMake(Fixed accel)
         short guard = 0;
         if (accel == 0 && CursorDeviceNextDevice(&scan) == noErr) {
             while (scan != NULL && guard < 8) {
-                if (scan != dev && scan->acceleration != 0) {
+                /* 1.0 is the creation default, so a device still there was never adjusted:
+                 * keep looking for one the Mouse control panel has set. Measured on an
+                 * iBook G4: 1.0 came first, the two at the user's 0.12 after it. */
+                if (scan != dev && scan->acceleration != 0
+                    && scan->acceleration != (Fixed)(1L << 16)) {
                     inherited = scan->acceleration;
                     break;
                 }
