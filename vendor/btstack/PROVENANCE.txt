@@ -2,3 +2,6 @@ BTstack v1.8.2
 commit 075a0780f0fad7ff67d58ac19f46e8953656a752
 vendored 2026-08-31, src/ tree and LICENSE only
 See ../BTSTACK-PIN.md
+
+3rd-party/bluedroid/encoder (the SBC encoder, Apache License 2.0) added 2026-12-24 from the
+same tag, unmodified. The driver uses it.

@@ -564,7 +564,9 @@ void a2dp_config_process_avdtp_event_handler(avdtp_role_t role, uint8_t *packet,
                          sep.seid, sep.in_use, sep.media_type, sep.type == AVDTP_SOURCE ? "source" : "sink",
                          a2dp_config_process_sep_discovery_count);
                 avdtp_sep_type_t matching_type = (role == AVDTP_ROLE_SOURCE) ? AVDTP_SINK : AVDTP_SOURCE;
-                if ((sep.type == matching_type) && (sep.in_use == false)) {
+                /* claude-os9 PATCH: upstream does not bound this table */
+                if ((sep.type == matching_type) && (sep.in_use == false)
+                    && (a2dp_config_process_sep_discovery_count < AVDTP_MAX_SEP_NUM)) {
                     a2dp_config_process_sep_discovery_seps[a2dp_config_process_sep_discovery_count++] = sep;
                 }
             }

@@ -47,6 +47,9 @@
  * point: the decoder can still be compiled and tested with the HOST compiler. */
 #include "bt_bootreport.h"
 #include "bt_hidident.h"
+#include "bt_padshare.h"
+#include "bt_avshare.h"
+#include "bt_a2dp.h"
 #include "bt_inject.h"   /* M5 step 2c: key -> Mac OS event */
 #include "bt_keyfile.h"  /* v14.2: BT_BatteryNote -- plain stores, safe from here */
 
@@ -1199,6 +1202,15 @@ void BT_LinkCmdPump(void)
         if (rc == 0) { gAutoAuthTried++; gAutoAuthHandle = gLinkCmdHandle; }
         gAutoAuthRc = 0x100UL | rc;
         break;
+    case kLinkCmdBigPackets:
+        /* DM1..DH5 allowed; the EDR bits, which mean "not", left clear. */
+        rc = (unsigned long)(hci_send_cmd(&hci_change_connection_packet_type,
+                 (hci_con_handle_t)gLinkCmdHandle, 0xCC18) & 0xFF);
+        break;
+    case kLinkCmdNoSniff:
+        rc = (unsigned long)(hci_send_cmd(&hci_write_link_policy_settings,
+                 (hci_con_handle_t)gLinkCmdHandle, 0) & 0xFF);
+        break;
     default:
         rc = 0;                  /* unknown id: drop it rather than spin */
         break;
@@ -1495,8 +1507,10 @@ static void start_sdp_query_on_best_responder(void)
         }
     }
     if (chosen < 0) {
-        if (gRespCount == 0) return;        /* nothing answered; counters say so */
-        chosen = 0;
+        /* Not a sound device: browsing connects to it, and would pair it unasked. */
+        for (i = 0; i < gRespCount && chosen < 0; i++)
+            if (!BT_CodIsAudio(gRespCoD[i])) chosen = i;
+        if (chosen < 0) return;             /* nothing answered; counters say so */
         why = BT_PICK_FALLBACK;
     }
 
@@ -1701,6 +1715,7 @@ typedef struct {
     bd_addr_t     addr;
     unsigned long isKeyboard;   /* learned from the first report that decodes     */
     unsigned long isMouse;
+    unsigned long isPad;
     unsigned long reports;
     unsigned char batDone;      /* v15.2: battery chain has been run for this device */
     unsigned long conHandle;    /* v15.5: HCI handle, so Mode_Change can be attributed */
@@ -1748,6 +1763,147 @@ static short HidDevSlotForHandle(unsigned long h)
     return -1;
 }
 
+/* ---- gamepads --------------------------------------------------------------------
+ *
+ * Every model lays its report out its own way, so the pad is asked for its report
+ * descriptor over SDP, once per connection, and bt_padmap.c reads the layout from it. A
+ * pad is told apart by its class of device and never reaches the keyboard and mouse
+ * decoders, which go by length: many pads send A1 01 + 9 bytes, exactly an A1016's report.
+ *
+ * The query is our own rather than hid_host's (see CLAUDE-OS9-PATCHES.md, patch 3): one
+ * that never completes then leaves the HID connection usable. */
+#define kPadMaxTries  3
+#define kPadBatFirstMs  3000UL
+#define kPadBatEveryMs  300000UL
+#define kPadAttrBytes 1024
+
+static BTPadMap        gPadMap[kHidDevSlots];
+static BTKeyState      gPadState[kHidDevSlots];  /* so a pad never releases a keyboard's keys */
+static unsigned char   gPadMapOk[kHidDevSlots], gPadTries[kHidDevSlots];
+static unsigned char   gPadAttr[kPadAttrBytes];
+static unsigned short  gPadAttrLen;              /* set once the whole value is in */
+static bd_addr_t       gPadAskAddr;
+static BTPadPointer    gPadPtr[kHidDevSlots];    /* the second stick */
+static unsigned long   gPadPtrMs[kHidDevSlots];  /* when it last moved the pointer */
+static unsigned long   gPadSeenMs[kHidDevSlots]; /* when it last sent its controls */
+static unsigned char   gPadMoving[kHidDevSlots];
+static unsigned long   gPadBatMs[kHidDevSlots];  /* when to ask for its battery level */
+static BTPadShare      gPadShare = { BT_PADSHARE_MAGIC, BT_PADSHARE_VERS };
+static unsigned long   gPadBeat, gPadBeatMs;     /* the panel's window, as last seen */
+static unsigned char   gPadBatNo[kHidDevSlots];  /* times asked without a level back */
+static unsigned char   gMouseHeld;               /* the mouse's buttons, without the pads' */
+static btstack_timer_source_t gPadTimer;
+
+/* Major class 5, neither keyboard nor pointer, minor device 1 (joystick) or 2 (gamepad). */
+static int CodIsPad(unsigned long cod)
+{
+    unsigned long kind = (cod >> 2) & 0x0FUL;
+    return ((cod >> 8) & 0x1FUL) == 5 && (cod & 0xC0UL) == 0 && (kind == 1 || kind == 2);
+}
+
+/* The class of device last seen for an address: when it paged us, or in a scan. */
+static unsigned long CodForAddr(const bd_addr_t a)
+{
+    unsigned long hi = ((unsigned long)a[0] << 16) | ((unsigned long)a[1] << 8) | a[2];
+    unsigned long lo = ((unsigned long)a[3] << 16) | ((unsigned long)a[4] << 8) | a[5];
+    unsigned long i;
+    int k;
+    if (gConnReqHi == hi && gConnReqLo == lo) return gConnReqCoD;
+    for (i = 0; i < gPagedCount && i < kPagedSlots; i++)
+        if (gPagedAddr[i][0] == hi && gPagedAddr[i][1] == lo) return gPagedAddr[i][2];
+    for (k = 0; k < gRespCount; k++)
+        if (memcmp(gRespAddr[k], a, sizeof(bd_addr_t)) == 0) return gRespCoD[k];
+    return 0;
+}
+
+BTPadShare *BT_PadShareGet(void) { return &gPadShare; }
+
+/* The address last: the panel takes a slot that has one as ready. */
+static void PadPublish(short sl)
+{
+    const unsigned char *a = gHidDev[sl].addr;
+    BT_PadStandard(&gPadMap[sl], &gPadShare.pad[sl].standard);
+    gPadShare.pad[sl].held  = 0;
+    gPadShare.pad[sl].has   = BT_PadHas(&gPadMap[sl]);
+    gPadShare.pad[sl].named = (unsigned long)BT_PadIsAndroid(&gPadMap[sl]);
+    gPadShare.pad[sl].lo = ((unsigned long)a[3] << 16) | ((unsigned long)a[4] << 8) | a[5];
+    gPadShare.pad[sl].hi = ((unsigned long)a[0] << 16) | ((unsigned long)a[1] << 8) | a[2];
+}
+
+static const BTPadConfig *PadConfig(short sl)
+{
+    short i;
+    for (i = 0; i < BT_PADSHARE_SETS; i++)
+        if ((gPadShare.set[i].hi | gPadShare.set[i].lo) != 0
+            && gPadShare.set[i].hi == gPadShare.pad[sl].hi
+            && gPadShare.set[i].lo == gPadShare.pad[sl].lo) return &gPadShare.set[i].cfg;
+    return &gPadShare.pad[sl].standard;
+}
+
+/* The panel's window is open. If the panel dies with it open, the pads come back. */
+static int PadQuiet(void)
+{
+    unsigned long now = (unsigned long)hal_time_ms(), beat = gPadShare.beat;
+    if (beat != gPadBeat) { gPadBeat = beat; gPadBeatMs = now; }
+    return beat != 0 && now - gPadBeatMs < 10000UL;
+}
+
+static void pad_sdp_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size)
+{
+    short i;
+    (void)ch; (void)size;
+    if (type != HCI_EVENT_PACKET) return;
+
+    switch (hci_event_packet_get_type(packet)) {
+    case SDP_EVENT_QUERY_ATTRIBUTE_VALUE:
+        if (sdp_event_query_attribute_byte_get_attribute_id(packet)
+                == BLUETOOTH_ATTRIBUTE_HID_DESCRIPTOR_LIST && gPadAttrLen == 0)
+            gPadAttrLen = BT_PadCollect(gPadAttr, kPadAttrBytes,
+                sdp_event_query_attribute_byte_get_data_offset(packet),
+                sdp_event_query_attribute_byte_get_attribute_length(packet),
+                sdp_event_query_attribute_byte_get_data(packet));
+        break;
+    case SDP_EVENT_QUERY_COMPLETE:
+        for (i = 0; i < kHidDevSlots; i++) {
+            const unsigned char *desc;
+            unsigned short n;
+            if (gHidDev[i].cid == 0 || !gHidDev[i].isPad || gPadMapOk[i]
+                || memcmp(gHidDev[i].addr, gPadAskAddr, sizeof(bd_addr_t)) != 0) continue;
+            n = BT_PadFindDescriptor(gPadAttr, gPadAttrLen, &desc);
+            if (n != 0 && BT_PadMapParse(desc, n, &gPadMap[i])) {
+                gPadMapOk[i] = 1;
+                PadPublish(i);
+            }
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* Asked when a report arrives, which is when the channel is certainly up. sdp_client runs
+ * one query at a time; if it is busy the next report asks again. */
+static void PadAsk(short sl)
+{
+    if (gPadTries[sl] >= kPadMaxTries || !sdp_client_ready()) return;
+    gPadTries[sl]++;
+    gPadAttrLen = 0;
+    memcpy(gPadAskAddr, gHidDev[sl].addr, sizeof(bd_addr_t));
+    (void)sdp_client_query_uuid16(&pad_sdp_handler, gPadAskAddr,
+                                  BLUETOOTH_SERVICE_CLASS_HUMAN_INTERFACE_DEVICE_SERVICE);
+}
+
+/* A level the device sent unasked. On a change only: each publish costs a file write. */
+static void BatPublish(short sl, unsigned char pct)
+{
+    unsigned long hi, lo;
+    if (pct > 100 || !HidDevAddrAt(sl, &hi, &lo)
+        || gHidDev[sl].batPct == (unsigned long)pct) return;
+    gHidDev[sl].batPct = (unsigned long)pct;
+    gHidDev[sl].batHs  = 0x100UL;
+    BT_BatteryNote(hi, lo, &pct, 1, (unsigned long)hal_time_ms());
+}
+
 static short HidDevSlotForCid(unsigned long cid)
 {
     short i;
@@ -1771,8 +1927,18 @@ static void HidDevClaim(unsigned long cid, const bd_addr_t addr)
             for (k = 0; k < 6; k++) gHidDev[i].addr[k] = addr[k];
             gHidDev[i].isKeyboard = 0;
             gHidDev[i].isMouse    = 0;
+            gHidDev[i].isPad      = CodIsPad(CodForAddr(addr)) ? 1UL : 0UL;
+            gPadMapOk[i] = 0;
+            gPadShare.pad[i].hi = gPadShare.pad[i].lo = 0;
+            gPadTries[i] = 0;
+            BT_KeyStateInit(&gPadState[i]);
+            memset(&gPadPtr[i], 0, sizeof(gPadPtr[i]));
+            gPadMoving[i] = 0;
+            gPadBatMs[i] = (unsigned long)hal_time_ms() + kPadBatFirstMs;
+            gPadBatNo[i] = 0;
             gHidDev[i].reports    = 0;
-            gHidDev[i].batDone    = 0;   /* a device that returns gets a fresh reading */
+            /* A device that returns gets a fresh reading. A pad is asked by PadAskBattery. */
+            gHidDev[i].batDone    = (unsigned char)gHidDev[i].isPad;
             gHidDev[i].conHandle  = 0;
             gHidDev[i].batPct     = 0;
             gHidDev[i].batHs      = 0;
@@ -1859,6 +2025,10 @@ static void BT_HidOutConnectNow(void)
         btstack_run_loop_remove_timer(&gHidOutTimer);
         gHidOutTimerArmed = 0;
     }
+    if (BT_CodIsAudio(CodForAddr(gJustBondedAddr))) {
+        BT_AvAfterPairing(gJustBondedAddr);
+        return;
+    }
     if (HidDevSlotForAddr(gJustBondedAddr) >= 0) {   /* it has its channel: nothing to do */
         gHidOutSkipped++;
         return;
@@ -1902,9 +2072,136 @@ static void BT_HidOutFallbackArm(void)
 }
 #endif
 
+/* The pointer has one set of buttons: a pad at rest must not let go of the mouse's. */
+static unsigned char PointerButtons(void)
+{
+    unsigned char b = gMouseHeld;
+    short i;
+    for (i = 0; i < kHidDevSlots; i++)
+        if (gHidDev[i].cid != 0 && gHidDev[i].isPad) b |= gPadPtr[i].buttons;
+    return b;
+}
+
+/* A pad that reports only changes says nothing while its stick is held still, so a timer
+ * carries on between reports. Not for ever: one that went out of range is silent too. */
+#define kPadRepeatMs  20
+#define kPadSilentMs  2000UL
+
+static void pad_timer_handler(btstack_timer_source_t *ts);
+
+static void PadMove(short sl)
+{
+    unsigned long now = (unsigned long)hal_time_ms();
+    short dx, dy;
+
+    if (gPadPtr[sl].x == 0 && gPadPtr[sl].y == 0) { gPadMoving[sl] = 0; return; }
+    BT_PadPointerMove(&gPadPtr[sl], PadConfig(sl), gPadMoving[sl] ? now - gPadPtrMs[sl] : 10UL, &dx, &dy);
+    gPadPtrMs[sl] = now;
+    gPadMoving[sl] = 1;
+    if (dx != 0 || dy != 0) BT_InjectMouse(dx, dy, PointerButtons(), 0);
+
+    btstack_run_loop_remove_timer(&gPadTimer);
+    btstack_run_loop_set_timer_handler(&gPadTimer, &pad_timer_handler);
+    btstack_run_loop_set_timer(&gPadTimer, kPadRepeatMs);
+    btstack_run_loop_add_timer(&gPadTimer);
+}
+
+static void pad_timer_handler(btstack_timer_source_t *ts)
+{
+    unsigned long now = (unsigned long)hal_time_ms();
+    short i;
+    (void)ts;
+    for (i = 0; i < kHidDevSlots; i++) {
+        if (gHidDev[i].cid == 0 || !gHidDev[i].isPad || !gPadMoving[i]) continue;
+        if (now - gPadSeenMs[i] > kPadSilentMs) { gPadMoving[i] = 0; continue; }
+        PadMove(i);
+    }
+}
+
+/* Asks for the report the descriptor puts the level in; the answer goes to PadBattery.
+ * Three refusals or silences and it is left alone. */
+static void PadAskBattery(short sl)
+{
+    unsigned long now = (unsigned long)hal_time_ms();
+    const BTPadField *f = &gPadMap[sl].battery;
+    if (f->bit == BT_PAD_NO_FIELD || f->reportId == 0 || gPadBatNo[sl] >= 3
+        || (long)(now - gPadBatMs[sl]) < 0) return;
+    gPadBatMs[sl] = now + kPadBatEveryMs;
+    if (hid_host_send_get_report((uint16_t)gHidDev[sl].cid, HID_REPORT_TYPE_INPUT,
+                                 f->reportId) == ERROR_CODE_SUCCESS) gPadBatNo[sl]++;
+    else gPadBatMs[sl] = now + kPadBatFirstMs;      /* the control channel was busy */
+}
+
+/* The answer: the report without its A1. */
+static void PadBattery(short sl, unsigned long hs, const unsigned char *rp, unsigned short rlen)
+{
+    unsigned char rep[32];
+    int pct;
+    gHidDev[sl].batHs = 0x100UL | hs;
+    if (hs != 0 || !gPadMapOk[sl] || rlen == 0 || rlen >= sizeof(rep)) return;
+    rep[0] = 0xA1;
+    memcpy(rep + 1, rp, rlen);
+    pct = BT_PadBattery(&gPadMap[sl], rep, (unsigned short)(rlen + 1));
+    if (pct < 0) return;
+    gPadBatNo[sl] = 0;
+    BatPublish(sl, (unsigned char)pct);
+}
+
+static void PadReport(short sl, const unsigned char *rep, unsigned short n)
+{
+    BTHidReport r;
+    const BTPadConfig *cfg;
+    unsigned long held;
+    int pct, quiet;
+
+    gHidDev[sl].reports++;
+    if (!gPadMapOk[sl]) {
+        PadAsk(sl);
+        gUnclaimedReports++;            /* BTCheck shows the last one */
+        gUnclaimedLen = (unsigned long)n;
+        gUnclaimedB0  = ((unsigned long)(n > 0 ? rep[0] : 0) << 24)
+                      | ((unsigned long)(n > 1 ? rep[1] : 0) << 16)
+                      | ((unsigned long)(n > 2 ? rep[2] : 0) << 8)
+                      |  (unsigned long)(n > 3 ? rep[3] : 0);
+        return;
+    }
+    cfg = PadConfig(sl);
+    quiet = PadQuiet();
+    if (BT_PadHeld(&gPadMap[sl], rep, n, &held)) gPadShare.pad[sl].held = held;
+    if (BT_PadDecode(&gPadMap[sl], cfg, rep, n, &r)) {
+        if (quiet) memset(&r, 0, sizeof(r));
+        unsigned short evs[BT_MAX_KEY_EVENTS];
+        int k, ne = BT_KeyEvents(&gPadState[sl], &r, evs, BT_MAX_KEY_EVENTS);
+        for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
+    }
+    {
+        unsigned char was = gPadPtr[sl].buttons;
+        if (BT_PadPointerRead(&gPadMap[sl], cfg, rep, n, &gPadPtr[sl])) {
+            if (quiet) gPadPtr[sl].x = gPadPtr[sl].y = gPadPtr[sl].buttons = 0;
+            gPadSeenMs[sl] = (unsigned long)hal_time_ms();
+            if (gPadPtr[sl].buttons != was) BT_InjectMouse(0, 0, PointerButtons(), 0);
+            PadMove(sl);
+        }
+    }
+    pct = BT_PadBattery(&gPadMap[sl], rep, n);
+    if (pct >= 0) BatPublish(sl, (unsigned char)pct);
+    PadAskBattery(sl);
+    /* The SN30 Pro sends a byte its descriptor does not declare. BTCheck shows the end of
+     * the last report, in the row it uses for unclaimed ones. */
+    if (n >= 4) {
+        gUnclaimedLen = (unsigned long)n;
+        gUnclaimedB0  = ((unsigned long)rep[n - 4] << 24) | ((unsigned long)rep[n - 3] << 16)
+                      | ((unsigned long)rep[n - 2] << 8) | (unsigned long)rep[n - 1];
+    }
+}
+
 static void BhRecordReport(unsigned long cid,
                            const unsigned char *rep, unsigned short n)
 {
+    {
+        short psl = HidDevSlotForCid(cid);
+        if (psl >= 0 && gHidDev[psl].isPad) { PadReport(psl, rep, n); return; }
+    }
     /* ★★★★★★ M5 STEP 1: THE REPORT-PROTOCOL DECODER, LIVE.
      *
      * ⚠⚠ THIS USED TO CALL BT_DecodeBootKeyboard, AND v10.0 PROVED THAT WRONG.
@@ -1973,7 +2270,12 @@ static void BhRecordReport(unsigned long cid,
                 gMouseBtnMask |= (unsigned long)mo.buttons;
                 gMouseAbsDx += (unsigned long)(mo.dx < 0 ? -mo.dx : mo.dx);
                 gMouseAbsDy += (unsigned long)(mo.dy < 0 ? -mo.dy : mo.dy);
-                BT_InjectMouse(mo.dx, mo.dy, mo.buttons, mo.wheel);
+                gMouseHeld = mo.buttons;
+                BT_InjectMouse(mo.dx, mo.dy, PointerButtons(), mo.wheel);
+            } else if (n == 4 && rep[0] == 0xA1 && rep[1] == BT_RID_MAGIC_BATTERY) {
+                /* Magic Mouse 2 battery: A1 90 flags percent, sent unasked. It does not
+                 * answer the GET_REPORT the scheduler uses. */
+                BatPublish(HidDevSlotForCid(cid), rep[3]);
             } else {
                 /* ⚠ THE ASSUMPTION'S OWN ALARM. A 5-byte 0xA1 report whose byte 1 is not
                  * 0x02 means the report-ID reading does not hold for this device. */
@@ -2482,7 +2784,8 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
              * marker idiom as the pairing flag, no rebuild needed to test, and invisible
              * to anyone who has not deliberately created it. */
             {
-                int drivable = (rmaj == BT_PICK_PERIPHERAL && (rcod & 0xC0UL) != 0);
+                int drivable = (rmaj == BT_PICK_PERIPHERAL && (rcod & 0xC0UL) != 0)
+                             || CodIsPad(rcod) || BT_CodIsAudio(rcod);
                 if (!drivable && !gShowAllDevices) {
                     gInqFiltered++;
                     BT_StackPoll((unsigned long)hci_get_state());
@@ -2860,6 +3163,13 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         break;
 
     case HCI_EVENT_AUTHENTICATION_COMPLETE:
+        /* A module that keeps its own link keys authenticates without asking us for one,
+         * so db_get_link_key never runs. Success here proves the bond just as well. */
+        if (hci_event_authentication_complete_get_status(packet) == 0) {
+            hci_connection_t *ac = hci_connection_for_handle(
+                hci_event_authentication_complete_get_connection_handle(packet));
+            if (ac != NULL) BT_LinkKeyConfirm(ac->address);
+        }
 #if kHidOutgoingConnect
         /* ★★★★★★ THE OUTGOING HID CONNECT, ON AN EVENT THAT DEMONSTRABLY FIRES.
          *
@@ -3078,6 +3388,9 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
                 }
                 /* ⭐ Not refused, link is up: this is the one moment we can ask. */
                 if (st == 0) BT_RequestNameIfUnknown(gConnPeerHi, gConnPeerLo);
+                /* Headphones switched on call us, and some then wait for the sound channel.
+                 * gArmed: being paired; that ends in BT_AvAfterPairing. */
+                if (st == 0 && !gArmed && BT_CodIsAudio(CodForAddr(who))) BT_AvLinkUp(who);
 
                 /* ★★★★★ v9.3: STRETCH THE SUPERVISION TIMEOUT PAST THE LMP TIMEOUT,
                  * because the shorter one has been hiding the verdict all along.
@@ -4173,6 +4486,32 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
         {
         unsigned long clCid =
             (unsigned long)hid_subevent_connection_closed_get_hid_cid(packet);
+        /* A device can vanish with something held down, and nothing else would ever
+         * send the release: it stays stuck until a restart. */
+        {
+            short sl = HidDevSlotForCid(clCid);
+            if (sl >= 0 && gHidDev[sl].isMouse) {
+                gMouseHeld = 0;
+                BT_InjectMouse(0, 0, PointerButtons(), 0);
+            }
+            if (sl >= 0 && gHidDev[sl].isPad && gPadPtr[sl].buttons != 0) {
+                gPadPtr[sl].buttons = 0;
+                BT_InjectMouse(0, 0, PointerButtons(), 0);
+            }
+            if (sl >= 0 && (gHidDev[sl].isKeyboard || gHidDev[sl].isPad)) {
+                BTHidReport none;
+                unsigned short evs[BT_MAX_KEY_EVENTS];
+                int k, ne;
+                memset(&none, 0, sizeof(none));
+                ne = BT_KeyEvents(gHidDev[sl].isPad ? &gPadState[sl] : &gKeyState, &none,
+                                  evs, BT_MAX_KEY_EVENTS);
+                for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
+            }
+        }
+        {
+            short sl = HidDevSlotForCid(clCid);
+            if (sl >= 0) gPadShare.pad[sl].hi = gPadShare.pad[sl].lo = 0;
+        }
         HidDevRelease(clCid);
         gBhClosed++;
         gBhClosedMs = hal_time_ms();
@@ -4230,6 +4569,11 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
         unsigned short i;
 
         gBatResponses++;
+        {
+            short psl = HidDevSlotForCid((unsigned long)
+                            hid_subevent_get_report_response_get_hid_cid(packet));
+            if (psl >= 0 && gHidDev[psl].isPad) { PadBattery(psl, hs, rp, rlen); break; }
+        }
         for (i = 0; i < 4 && i < rlen; i++)
             packed = (packed << 8) | (unsigned long)rp[i];
 
@@ -4654,6 +4998,7 @@ void BT_StackStart(void)
                                kHidLevel0 ? LEVEL_0 : LEVEL_2);
     }
     gL2Init = 3;
+    BT_AvInit();            /* after the security level is set: its service takes it */
 
     gHciEventCallback.callback = &hci_event_handler;
     hci_add_event_handler(&gHciEventCallback);

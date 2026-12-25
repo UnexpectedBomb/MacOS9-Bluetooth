@@ -42,6 +42,10 @@
 #include "bt_btstack.h"       /* BT_StackInit / BT_StackState                   */
 #include "bt_defer.h"         /* the interrupt->task trampoline (TASK-level init) */
 #include "bt_keyfile.h"       /* link key persistence   (TASK level only)        */
+#include "bt_padshare.h"
+#include "bt_avshare.h"
+#include "bt_a2dp.h"
+#include "bt_sndreg.h"
 #include "bt_inject.h"        /* M5: key injection; Init is TASK level only     */
 
 /* USB-IF Bluetooth HCI transport class triplet. */
@@ -2117,6 +2121,7 @@ enum {
      * 0 not. The panel has already created or deleted the Preferences marker the driver
      * reads at load; this applies the choice NOW, without a restart.
      * ⚠ Keep the NUMBER stable; the panel is a separately built binary. */
+    /* 11 is kCmdPadShare, in bt_padshare.h, which the panel includes too. */
     kCmdSetWake      = 10
 };
 
@@ -2920,6 +2925,20 @@ static void BT_ServiceMailbox(void)
         gCB[kWCmdResult] = 0x100UL | 0UL;
         break;
 
+    case kCmdAudioShare:
+        gCB[kWCmdResult] = (unsigned long)BT_AvShareGet();
+        break;
+    case kCmdAudioTest:
+        BT_SetBlocked(0, 0, 0);         /* as Pair does: Disconnect refuses a device */
+        gCB[kWCmdResult] = 0x100UL | BT_AvTest(a0, a1);
+        break;
+    case kCmdAudioStop:
+        gCB[kWCmdResult] = 0x100UL | BT_AvStop();
+        break;
+    case kCmdPadShare:
+        gCB[kWCmdResult] = (unsigned long)BT_PadShareGet();
+        break;
+
     case kCmdSetWake:
         /* ★ btwake1: record the choice; BT_WakePump sends the request from this same
          * timer, next tick, once nothing else holds the module's default pipe. */
@@ -3035,6 +3054,17 @@ static OSStatus bt_pump_timer_sih(void *p1, void *p2)
     if (gDevice == kNoDeviceRef) { gTimerBail |= 4; return noErr; }
     if (gCB == NULL)             { gTimerBail |= 8; return noErr; }
 
+    /* The timer fires every 10 ms for the sake of sound; the rest wants 100. */
+    BT_AvTick();
+    {
+        static int sub;
+        if (++sub < 10) {
+            if (BT_AvPlaying()) BT_Pump();
+            return noErr;
+        }
+        sub = 0;
+    }
+
     gTimerRuns++;
     BT_ServiceMailbox();
     /* btwake1: the module's remote wakeup, one request per tick. See BT_WakePump. */
@@ -3075,7 +3105,7 @@ static OSStatus bt_pump_timer_sih(void *p1, void *p2)
 
 /* 100 ms: far below anything a user notices on a button, far above the cost of a
  * secondary interrupt, and fine resolution for BTstack timeouts measured in seconds. */
-#define kPumpTimerMs 100
+#define kPumpTimerMs 10                 /* the firing; the work above is every 10th */
 
 /* atTask: which attempt site this is, so the two return codes stay distinguishable. */
 static void BT_StartPumpTimerAt(int atTask)
@@ -3117,6 +3147,7 @@ static void BT_StopPumpTimer(void)
      * in flight has finished, so the flag is what actually makes the handler a no-op.
      * Same ordering reason as gDeviceGone before the pipe aborts. */
     gTimerLive = 0;
+    BT_AvGone();
     if (gPumpTimer != NULL) {
         (void)CancelTimer(gPumpTimer, NULL);
         gPumpTimer = NULL;
@@ -5337,6 +5368,8 @@ static OSStatus ProbeInitialize(USBDeviceRef device, USBDeviceDescriptorPtr pDes
     BT_AlertInit();
     BT_KeyFileLoad();
     BT_LoadShowAllFlag();
+    BT_LoadPadProfiles();
+    BT_AvLinkSound(BT_SoundRegister());
     BT_LoadWakeFlag();       /* btwake1: sets gWakeAllowed and asks for the apply */
 
     /* ★★★★★★ v14.4: ASK FOR ONE TASK-LEVEL HOP, AND THIS IS WHY YOU HAD TO REBOOT TWICE
@@ -5469,6 +5502,7 @@ static OSStatus ProbeInitializeInterface(UInt32 interfaceNum,
      * level, and both of these need it. See the note there. */
     BT_DeferInit();
     BT_KeyFileLoad();
+    BT_AvLinkSound(BT_SoundRegister());
 
     InitPB(&gCfgPB, interfaceRef, ConfigStep);
     gCfgPB.usbRefcon = kConfigIface;     /* skip find/set-config/new-ref/set-iface */

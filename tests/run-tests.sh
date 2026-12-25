@@ -14,11 +14,15 @@ cd "$(dirname "$0")"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 fail=0
+SBC=../vendor/btstack/3rd-party/bluedroid/encoder
 
 for t in test_*.c; do
     name="${t%.c}"
     # Every dependency-free source the tests may link against goes here.
-    if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c 2>"$OUT/$name.cc"; then
+    # The SBC encoder is BTstack's: quiet (-w), and it relies on integers wrapping.
+    more=
+    [ "$name" = test_avstream ] && more="-w -fwrapv -I$SBC/include ../src/bt_avstream.c $(echo $SBC/srce/*.c)"
+    if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c ../src/bt_padmap.c $more 2>"$OUT/$name.cc"; then
         echo "=== $name: COMPILE FAILED"
         cat "$OUT/$name.cc"
         fail=1

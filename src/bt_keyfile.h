@@ -55,6 +55,9 @@ void BT_LoadShowAllFlag(void);
  * apply it to the module once ConfigDone has run. */
 void BT_LoadWakeFlag(void);
 
+/* TASK LEVEL ONLY, from ProbeInitialize: the gamepad profiles in use, into BTPadShare. */
+void BT_LoadPadProfiles(void);
+
 /* ★ Post any owed low-battery warning. TASK LEVEL, from the defer response beside
  * BT_BatteryFlushIfDirty. The threshold is latched at interrupt level in
  * BT_BatteryNote with hysteresis, so this only ever has work when a level has newly

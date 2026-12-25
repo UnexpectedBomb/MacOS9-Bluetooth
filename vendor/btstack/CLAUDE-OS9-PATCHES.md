@@ -82,3 +82,10 @@ available` now reads 0 for incoming connections by design. Outgoing connections
 **Found & fixed** 2026-11-17; verified on the MDD the same day (capsled1: every LED write
 accepted on a first connection and a reconnect, the lamp on and off, battery queries all
 answered, the handshake with `descriptor available 0`).
+
+---
+
+## src/classic/a2dp.c: bound the stream endpoint table
+
+A sink that announces more than `AVDTP_MAX_SEP_NUM` (10) free endpoints would write past
+`a2dp_config_process_sep_discovery_seps`, here at interrupt level. The extra ones are ignored.

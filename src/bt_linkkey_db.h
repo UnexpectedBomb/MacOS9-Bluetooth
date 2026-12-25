@@ -46,6 +46,9 @@ extern unsigned long gLkCaptured;
 void BT_LinkKeyLoadOne(const unsigned char *addr6, const unsigned char *key16,
                        unsigned char type);
 
+/* The peer at this address has just authenticated: its half of the bond is real. */
+void BT_LinkKeyConfirm(const unsigned char *addr6);
+
 int  BT_LinkKeyCount(void);
 int  BT_LinkKeyGetByIndex(int i, unsigned char *addr6, unsigned char *key16,
                           unsigned char *type);

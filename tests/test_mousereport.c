@@ -148,6 +148,19 @@ int main(void)
         expect(r, 3, 1, 0, 0, 0x07, 0, 0, "0xFF masks down to the low three bits");
     }
 
+    printf("\n=== Magic Mouse 2 ===\n");
+    {
+        unsigned char move[9]  = { 0xA1, 0x12, 0x00, 0x05, 0x00, 0xFD, 0xFF, 0x00, 0x00 };
+        unsigned char click[9] = { 0xA1, 0x12, 0x01, 0x00, 0xF8, 0xFF, 0x07, 0x00, 0x00 };
+        unsigned char batt[4]  = { 0xA1, 0x90, 0x00, 0x55 };
+        BTHidReport k;
+        expect(move, 9, 1, 5, -3, 0x00, 0, 0, "16-bit deltas, right and up");
+        expect(click, 9, 1, -2048, 2047, 0x01, 0, 0, "full range with the button down");
+        expect(batt, 4, 0, 0, 0, 0, 0, 0, "battery report is not motion");
+        ok(BT_DecodeHidReport(move, 9, &k) == 0, "mouse report is not a keyboard report");
+        ok(BT_DecodeHidReport(click, 9, &k) == 0, "nor with the button down");
+    }
+
     if (fails) { printf("\n%d FAILURE(S)\n", fails); return 1; }
     printf("\nall mouse decoder tests passed\n");
     return 0;

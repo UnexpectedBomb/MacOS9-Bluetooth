@@ -38,12 +38,14 @@
 #include <MacTypes.h>
 #include <Files.h>
 #include <Folders.h>
+#include <Script.h>      /* smSystemScript: not implied by Universal 3.4.x */
 #include <MacMemory.h>
 
 #include <string.h>
 
 #include "bt_pump.h"
 #include "bt_keyfile.h"
+#include "bt_padshare.h"
 #include "bt_linkkey_db.h"
 #include "bt_defer.h"    /* v14.3: BT_BatteryNote must ASK for task level, not just
                           * mark dirty -- see the note there. ENQUEUE ONLY, so it is
@@ -704,6 +706,36 @@ void BT_LoadWakeFlag(void)
         gWakeAllowed = 1;
 }
 
+
+/* The control panel writes this file; no file, or one that does not read, is all pads on
+ * Default. */
+void BT_LoadPadProfiles(void)
+{
+    BTPadShare   *sh = BT_PadShareGet();
+    BTPadProfile  rec;
+    FSSpec        spec;
+    unsigned long hdr[3], i;
+    short         vRefNum, ref, n = 0;
+    long          dirID, len = (long)sizeof(hdr);
+
+    if (FindFolder(kOnSystemDisk, kPreferencesFolderType, kDontCreateFolder,
+                   &vRefNum, &dirID) != noErr) return;
+    if (FSMakeFSSpec(vRefNum, dirID, BT_PADFILE_NAME, &spec) != noErr) return;
+    if (FSpOpenDF(&spec, fsRdPerm, &ref) != noErr) return;
+    if (FSRead(ref, &len, hdr) == noErr
+        && hdr[0] == BT_PADFILE_MAGIC && hdr[1] == BT_PADFILE_VERS) {
+        for (i = 0; i < hdr[2] && i < BT_PADFILE_MAX && n < BT_PADSHARE_SETS; i++) {
+            len = (long)sizeof(rec);
+            if (FSRead(ref, &len, &rec) != noErr) break;
+            if (!rec.active || (rec.hi | rec.lo) == 0) continue;
+            sh->set[n].cfg = rec.cfg;
+            sh->set[n].lo  = rec.lo;
+            sh->set[n].hi  = rec.hi;
+            n++;
+        }
+    }
+    (void)FSClose(ref);
+}
 
 /* ⚠ TEMP FILE THEN FSpExchangeFiles, exactly as the key file does and for the same
  * reason: a half-written live file is worse than a missing one, because a reader cannot

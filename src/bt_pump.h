@@ -18,6 +18,8 @@ void BT_Pump(void);
 
 /* Milliseconds, from Microseconds(). Also BTstack's HAVE_EMBEDDED_TIME_MS hook. */
 unsigned long hal_time_ms(void);
+/* The low word of Microseconds(), for timing short things. */
+unsigned long BT_AvMicros(void);
 
 /* ---- provided by hci_transport_os9.c ----------------------------------- */
 
@@ -610,12 +612,14 @@ extern unsigned long gKfNoFile;
  * more than the four commands a link needs, so an overflow means a real defect
  * rather than a tight fit. kLinkCmdMaxTries bounds the retry PER ENTRY: an
  * unbounded retry on a dead link would spin for the life of the driver. */
-#define kLinkCmdSlots     6
+#define kLinkCmdSlots     8
 #define kLinkCmdMaxTries 50      /* 50 ticks x 100 ms = 5 s per entry */
 #define kLinkCmdSupervision 1
 #define kLinkCmdPolicyRead  2
 #define kLinkCmdPolicyWrite 3
 #define kLinkCmdAuth        4
+#define kLinkCmdBigPackets  5     /* for sound: see bt_a2dp.c */
+#define kLinkCmdNoSniff     6
 extern unsigned char gLinkCmdQ[kLinkCmdSlots];
 extern unsigned long gLinkCmdHead, gLinkCmdCount, gLinkCmdTries, gLinkCmdHandle;
 extern unsigned long gLinkCmdEnq, gLinkCmdSent, gLinkCmdRefused, gLinkCmdDropped;

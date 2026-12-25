@@ -26,6 +26,25 @@ endforeach()
 list(LENGTH BTSTACK_SOURCES BTSTACK_COUNT)
 message(STATUS "BTstack: ${BTSTACK_COUNT} source files from vendor/btstack-files.txt")
 
+# BTstack's SBC encoder. -fwrapv: it relies on integers wrapping. -O2: it runs at interrupt
+# level 344 times a second.
+file(GLOB SBC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/vendor/btstack/3rd-party/bluedroid/encoder/srce/*.c)
+set_source_files_properties(${SBC_SOURCES} src/bt_avstream.c PROPERTIES
+    COMPILE_FLAGS "-O2 -fwrapv -I${CMAKE_CURRENT_SOURCE_DIR}/vendor/btstack/3rd-party/bluedroid/encoder/include")
+
+# The sound output, a fragment of its own carried in the driver: see src/bt_sndreg.c.
+add_library(BluetoothSoundLib SHARED sound/bt_sound.c)
+target_compile_options(BluetoothSoundLib PRIVATE -O2 -fno-strict-aliasing -Wall -Wno-multichar)
+set_target_properties(BluetoothSoundLib PROPERTIES
+    LINK_FLAGS "-Wl,-eMainRD -Wl,-bE:${CMAKE_CURRENT_SOURCE_DIR}/sound/bt_sound.exp"
+    LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sound/bt_sound.exp")
+target_link_libraries(BluetoothSoundLib SoundLib InterfaceLib)
+add_custom_command(OUTPUT bt_sound_code.c
+    COMMAND ${MAKE_PEF} libBluetoothSoundLib.so -o BluetoothSound.pef
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin-to-c.py BluetoothSound.pef
+            bt_sound_code.c kSoundCode
+    DEPENDS BluetoothSoundLib ${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin-to-c.py)
+
 add_library(OS9BTProbe SHARED
     src/bt_probe.c
     src/bt_hci_m1.c              # M1's parser: compiled, no longer started
@@ -36,6 +55,14 @@ add_library(OS9BTProbe SHARED
     src/bt_bootreport.c
     # ⚠ Also dependency-free, also host-tested. See src/bt_hidident.h.
     src/bt_hidident.c
+    # Also dependency-free and host-tested: gamepad report descriptors.
+    src/bt_padmap.c
+    # Sound: bt_avstream.c is host-tested, bt_a2dp.c is its BTstack side.
+    src/bt_avstream.c
+    src/bt_a2dp.c
+    src/bt_sndreg.c
+    ${CMAKE_CURRENT_BINARY_DIR}/bt_sound_code.c
+    ${SBC_SOURCES}
     # M5 step 2c: the Toolbox half of injection. ⚠ NOT host-testable, deliberately
     # thin -- everything provable off-target lives in bt_bootreport.c instead.
     src/bt_inject.c

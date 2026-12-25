@@ -1,0 +1,81 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Retro68 toolchain, pinned by digest.
+  RETRO68_IMAGE: ghcr.io/autc04/retro68@sha256:7cbeb20da2ce29a726011cc0b6aac8ebf32a56b5ceac66ed19447a7cefc54ed1
+  # Apple's MPW 3.5 GM image (Universal Interfaces): the URL and hash Retro68's own nix/universal.nix uses.
+  MPW_URL: https://web.archive.org/web/20210309154524/https://staticky.com/mirrors/ftp.apple.com/developer/Tool_Chest/Core_Mac_OS_Tools/MPW_etc./MPW-GM_Images/MPW-GM.img.bin
+  MPW_SHA256: 99bbfa95bb9800c8ffc572fce6d72e561f012331c5c623fa45f732502b6fa872
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Get Info and the Extensions Manager then tell a test build from a release.
+      - name: Name the build after its commit
+        run: |
+          for f in bt_probe.r cpanel/bt_panel.r csm/bt_csm.r; do
+            sed -i -E "s/\"OS 9 Bluetooth ([0-9.]+)\"/\"OS 9 Bluetooth \1+${GITHUB_SHA::7}\"/" "$f"
+            grep -q "+${GITHUB_SHA::7}\"" "$f"
+          done
+
+      - name: Host tests
+        run: bash tests/run-tests.sh
+
+      # The Internet Archive takes minutes to send it.
+      - uses: actions/cache@v4
+        with:
+          path: ~/mpw-dl
+          key: mpw-${{ env.MPW_SHA256 }}
+
+      - name: Download Apple interfaces
+        run: |
+          mkdir -p ~/mpw-dl "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          [ -f ~/mpw-dl/MPW-GM.img.bin ] ||
+            curl -fsSL --retry 5 --retry-all-errors -o ~/mpw-dl/MPW-GM.img.bin "$MPW_URL"
+          cp ~/mpw-dl/MPW-GM.img.bin .
+          echo "$MPW_SHA256  MPW-GM.img.bin" | sha256sum -c
+
+      - name: Build
+        run: |
+          mkdir -p out
+          docker run --rm \
+            -v "$PWD:/root" \
+            -v "$RUNNER_TEMP/dl/MPW-GM.img.bin:/tmp/mpw/MPW-GM.img.bin:ro" \
+            -e INTERFACES=universal \
+            -e INTERFACESFILE=/tmp/mpw/MPW-GM.img.bin \
+            "$RETRO68_IMAGE" bash -euxc '
+              tc=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
+              # Three separate projects, built side by side; the first failure fails the job.
+              one() {
+                cmake -S "$1" -B "/tmp/$2" -DCMAKE_TOOLCHAIN_FILE="$tc"
+                cmake --build "/tmp/$2" -j2
+              }
+              one . build & p1=$!
+              one cpanel panel & p2=$!
+              one csm csm & p3=$!
+              wait $p1; wait $p2; wait $p3
+              cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
+              cp /tmp/panel/Bluetooth.bin out/Bluetooth-Control-Panel.bin
+              cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin
+              chmod a+r out/*.bin
+            '
+          ls -l out
+
+      # MacBinary file: decode with StuffIt Expander on Mac OS 9.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluetooth-${{ github.sha }}
+          path: out/*.bin
+          if-no-files-found: error

@@ -64,6 +64,13 @@ uint32_t hal_time_ms(void)
     return (uint32_t)(us.lo / 1000UL) + (uint32_t)(us.hi * 4294967UL);
 }
 
+unsigned long BT_AvMicros(void)
+{
+    UnsignedWide us;
+    Microseconds(&us);
+    return us.lo;
+}
+
 static uint32_t os9_get_time_ms(void)
 {
     return hal_time_ms();

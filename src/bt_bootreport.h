@@ -67,6 +67,10 @@
 #define HIDP_SET_PROTOCOL_REPORT HIDP_HDR(HIDP_TRANS_SET_PROTOCOL, HIDP_PROTOCOL_REPORT)
 #define HIDP_DATA_INPUT          HIDP_HDR(HIDP_TRANS_DATA, HIDP_REPORT_TYPE_INPUT)
 
+/* Report IDs of the Magic Mouse 2. */
+#define BT_RID_MAGIC_MOUSE       0x12
+#define BT_RID_MAGIC_BATTERY     0x90
+
 /* ---- the decoded boot keyboard report ------------------------------------------ */
 #define BT_BOOT_MAX_KEYS 6
 
