@@ -133,37 +133,6 @@ void BT_SoundServiceAtTask(void)
     }
 }
 
-/* At startup, while patches still count for every program: later the Process Manager gives
- * each its own. */
-static void Patch(BTSoundLink *k)
-{
-    unsigned short *p;
-    unsigned long   orig;
-    int             i;
-    static const short kAt[6] = { kPatOrig1, kPatOrig2, kPatAsked, kPatShownFor, kPatPresent,
-                                  kPatSpeaker };
-    unsigned long v[6];
-
-    if (k->patch != 0) return;
-    p = (unsigned short *)NewPtrSys((Size)sizeof kSndPatch);
-    if (p == NULL) return;
-    orig = (unsigned long)NGetTrapAddress(BT_SND_TRAP, ToolTrap);
-    v[0] = v[1] = orig;
-    v[2] = (unsigned long)&k->asked;
-    v[3] = (unsigned long)&k->shownFor;
-    v[4] = (unsigned long)&k->present;
-    v[5] = (unsigned long)&k->speakerDev;
-    BlockMoveData(kSndPatch, p, (Size)sizeof kSndPatch);
-    for (i = 0; i < 6; i++) {
-        p[kAt[i]]     = (unsigned short)(v[i] >> 16);
-        p[kAt[i] + 1] = (unsigned short)v[i];
-    }
-    MakeDataExecutable(p, sizeof kSndPatch);
-    k->shownFor = k->component;
-    k->patch    = (unsigned long)p;
-    NSetTrapAddress((UniversalProcPtr)p, BT_SND_TRAP, ToolTrap);
-}
-
 void *BT_SoundRegister(void)
 {
     static const unsigned char kName[] = "\pBluetooth Audio";
@@ -210,7 +179,7 @@ void *BT_SoundRegister(void)
         if (k->component == 0) err = paramErr;
     }
     SetZone(zone);
-    if (err == noErr) Patch(k);
+    if (err == noErr) k->shownFor = k->component;
     k->regErr = err == noErr ? 0 : 0x10000UL | (unsigned long)(unsigned short)err;
     return k;
 }

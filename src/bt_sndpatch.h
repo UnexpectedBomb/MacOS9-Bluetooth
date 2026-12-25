@@ -5,7 +5,12 @@
  * they return, but the sound comes from the speakers, and the panel should say so. It asks
  * GetDefaultSoundOutput, which is _SoundDispatch with 0x021C0018 in D0: this patch lets the
  * Sound Manager answer, and then puts the speakers in place of our output if `present` is 0.
- * Every other call goes straight on. Making a sound does not ask through the trap.
+ * Every other call goes straight on.
+ *
+ * Only in the Sound control panel, though: the Sound Manager asks itself the same question
+ * through the same trap when a program opens a sound, and must get the truth. A patch made
+ * while a program runs counts for that program alone, so sound/bt_sound.c makes it when the
+ * panel asks our output about itself, which it does before it marks the list.
  *
  * 68K code, as the trap may be called from either side. tests/test_sndpatch.py runs it.
  */

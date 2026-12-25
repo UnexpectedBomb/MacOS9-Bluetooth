@@ -173,8 +173,8 @@ static Boolean SaveLog(void)
                     k->component, k->regStep, k->regErr, k->regMain, (unsigned long)k);
             if (e == noErr) e = Put(ref, s);
             sprintf(s, "choice: started %lu, seen %lu, wanted %lu, chosen %08lX, error %lX, speakers "
-                       "%08lX, patch %08lX, asked %lu\r\r", k->started, k->seen, k->wanted, k->chosen,
-                    k->setErr, k->speakerDev, k->patch, k->asked);
+                       "%08lX, patch %08lX, patched %lu, asked %lu\r\r", k->started, k->seen, k->wanted, k->chosen,
+                    k->setErr, k->speakerDev, k->patch, k->patched, k->asked);
             if (e == noErr) e = Put(ref, s);
         }
     }

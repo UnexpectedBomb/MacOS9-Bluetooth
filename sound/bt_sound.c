@@ -20,11 +20,15 @@
 #include <MacMemory.h>
 #include <MixedMode.h>
 #include <Notification.h>
+#include <OSUtils.h>
+#include <Patches.h>
+#include <Processes.h>
 #include <ShutDown.h>
 #include <Sound.h>
 #include <Timer.h>
 
 #include "../src/bt_sndlink_mac.h"
+#include "../src/bt_sndpatch.h"
 
 #define kRate44100   0xAC440000UL
 #define kMixFrames   1024
@@ -447,6 +451,53 @@ static ComponentResult List(void *infoPtr, const void *values, short count, long
     return noErr;
 }
 
+/* ---- the Sound control panel: see bt_sndpatch.h ---- */
+
+#define kPanelCreator 'soun'
+
+static int InSoundPanel(void)
+{
+    ProcessSerialNumber psn;
+    ProcessInfoRec      info;
+    if (GetCurrentProcess(&psn) != noErr) return 0;
+    BlockZero(&info, sizeof info);
+    info.processInfoLength = sizeof info;
+    return GetProcessInformation(&psn, &info) == noErr && info.processSignature == kPanelCreator;
+}
+
+static void PatchPanel(void)
+{
+    static const short kAt[6] = { kPatOrig1, kPatOrig2, kPatAsked, kPatShownFor, kPatPresent,
+                                  kPatSpeaker };
+    unsigned long    v[6];
+    unsigned short  *p;
+    UniversalProcPtr was;
+    int              i;
+
+    if (!InSoundPanel()) return;
+    if (gLink == NULL) gLink = BT_SoundLinkGet();       /* nothing has played yet */
+    if (gLink == NULL) return;
+    was = NGetTrapAddress(BT_SND_TRAP, ToolTrap);
+    if (gLink->patch != 0 && (unsigned long)was == gLink->patch) return;    /* has it */
+    p = (unsigned short *)gLink->patch;
+    if (p == NULL) p = (unsigned short *)NewPtrSys((Size)sizeof kSndPatch);
+    if (p == NULL) return;
+    v[0] = v[1] = (unsigned long)was;
+    v[2] = (unsigned long)&gLink->asked;
+    v[3] = (unsigned long)&gLink->shownFor;
+    v[4] = (unsigned long)&gLink->present;
+    v[5] = (unsigned long)&gLink->speakerDev;
+    BlockMoveData(kSndPatch, p, (Size)sizeof kSndPatch);
+    for (i = 0; i < 6; i++) {
+        p[kAt[i]]     = (unsigned short)(v[i] >> 16);
+        p[kAt[i] + 1] = (unsigned short)v[i];
+    }
+    MakeDataExecutable(p, sizeof kSndPatch);
+    gLink->patch = (unsigned long)p;
+    gLink->patched++;
+    NSetTrapAddress((UniversalProcPtr)p, BT_SND_TRAP, ToolTrap);
+}
+
 /* While the speakers play, volume and mute are the speakers'. */
 static int IsVolume(OSType selector)
 {
@@ -459,6 +510,8 @@ static ComponentResult GetInfo(SoundSource source, OSType selector, void *p)
 {
     static const short kSizes[1] = { 16 }, kChannels[1] = { 2 };
     static const UnsignedFixed kRates[1] = { kRate44100 };
+    /* The panel asks these two and hardly anybody else does; never at interrupt time. */
+    if (selector == 'wide' || selector == 'hmap') PatchPanel();
     if (IsVolume(selector)) return GetSoundOutputInfo(gSpkDev, selector, p);
     switch (selector) {
     case siSampleSize:          *(short *)p = 16; return noErr;
