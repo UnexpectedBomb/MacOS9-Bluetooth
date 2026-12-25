@@ -109,18 +109,18 @@ int main(void)
         ok(sum == 1600, "full speed over a second, fractions kept");
         p[5] = 0xA0; p[6] = 0x80;
         ok(BT_PadPointerRead(&m, p, 12, &s) && s.x > 0 && s.x < 16 && s.y == 0, "slow near the centre");
-        p[10] = 0x40;
-        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 1, "pressed in is a click");
+        p[10] = 0x20;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 1, "L3 is the left button");
         ok(BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == 0, "and types nothing");
         p[1] = 6;
         ok(!BT_PadPointerRead(&m, p, 3, &s) && s.buttons == 1, "another report leaves it");
-        p[1] = 3; p[9] = 0; p[10] = 0x02;
-        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 1
-           && BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == 0, "R2 is the left button");
-        p[10] = 0x01;
+        p[1] = 3; p[9] = 0; p[10] = 0x03;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 0
+           && BT_PadDecode(&m, p, 12, &r) && has(&r,0x1D) && has(&r,0x1B), "L2 Z, R2 X");
+        p[10] = 0x40;
         ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 2
            && BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == BT_MOD_LCTRL,
-           "L2 is the right button, with Control");
+           "R3 is the right button, with Control");
         p[10] = 0;
         ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 0, "let go");
     }
@@ -140,8 +140,8 @@ int main(void)
             BTPadMap t = m;
             memset(&s, 0, sizeof s);
             ok(BT_PadPointerRead(&m, p, 11, &s) && m.stick == 0, "triggers at 0: Z, Rz is the stick");
-            p[7] = 0x08;
-            ok(BT_PadPointerRead(&m, p, 11, &s) && s.buttons == 1, "R2 here too");
+            p[7] = 0x40;
+            ok(BT_PadPointerRead(&m, p, 11, &s) && s.buttons == 1, "L3 here too");
             p[4] = p[5] = 0; p[9] = p[10] = 0x80;
             ok(BT_PadPointerRead(&t, p, 11, &s) && t.stick == 1, "and the reverse layout");
         }
