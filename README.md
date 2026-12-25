@@ -29,7 +29,8 @@ mouse.** Those are the devices this has been measured against. Other Bluetooth k
 mice may well work (the HID paths are generic), but they are untested.
 
 **Also working on an iBook G4 (12-inch, mid 2005, PowerBook6,7) with Mac OS 9.2.2**, with its
-internal module (`05AC:8207`, Bluetooth 2.0). These were tested on that Mac and on no other:
+internal module (`05AC:8207`, Bluetooth 2.0) and both extensions installed. These were tested on
+that Mac and on no other:
 
 | | |
 |---|---|
