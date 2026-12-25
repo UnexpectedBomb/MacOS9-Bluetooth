@@ -41,11 +41,11 @@
 #include "bt_pump.h"          /* BT_Pump / BT_DeliverPacket -- the BTstack seam */
 #include "bt_btstack.h"       /* BT_StackInit / BT_StackState                   */
 #include "bt_defer.h"         /* the interrupt->task trampoline (TASK-level init) */
-#include "bt_keyfile.h"
+#include "bt_keyfile.h"       /* link key persistence   (TASK level only)        */
 #include "bt_padshare.h"
 #include "bt_avshare.h"
 #include "bt_a2dp.h"
-#include "bt_sndreg.h"       /* link key persistence   (TASK level only)        */
+#include "bt_sndreg.h"
 #include "bt_inject.h"        /* M5: key injection; Init is TASK level only     */
 
 /* USB-IF Bluetooth HCI transport class triplet. */

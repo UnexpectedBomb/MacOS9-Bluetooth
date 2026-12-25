@@ -4,4 +4,4 @@ vendored 2026-08-31, src/ tree and LICENSE only
 See ../BTSTACK-PIN.md
 
 3rd-party/bluedroid/encoder (the SBC encoder, Apache License 2.0) added 2026-12-24 from the
-same tag, unmodified. The driver and sbc-bench/ use it.
+same tag, unmodified. The driver uses it.

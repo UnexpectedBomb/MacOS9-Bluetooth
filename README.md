@@ -1,9 +1,9 @@
 # OS 9 Bluetooth
 
-A native **Mac OS 9** Bluetooth HID host stack. It pairs and drives Bluetooth keyboards and
-mice on classic Mac OS 9, a capability Apple never shipped.
+A native **Mac OS 9** Bluetooth stack. It pairs and drives Bluetooth keyboards, mice,
+gamepads and headphones on classic Mac OS 9, a capability Apple never shipped.
 
-It runs the whole stack on the Mac: HCI, L2CAP, SDP and the HID host role, over a USB
+It runs the whole stack on the Mac: HCI, L2CAP, SDP, the HID host role and A2DP, over a USB
 Bluetooth controller, with an OS 9 control panel and Control Strip module on top. Pairing
 happens in OS 9 itself; Mac OS X is never needed.
 
@@ -27,6 +27,40 @@ battery levels for both.
 ⚠ **Scope is deliberate: the A1044 module, the DBT-120, the A1016 keyboard and the A1015
 mouse.** Those are the devices this has been measured against. Other Bluetooth keyboards and
 mice may well work (the HID paths are generic), but they are untested.
+
+**Also working on an iBook G4 (12-inch, mid 2005, PowerBook6,7) with Mac OS 9.2.2**, with its
+internal module (`05AC:8207`, Bluetooth 2.0). These were tested on that Mac and on no other:
+
+| | |
+|---|---|
+| Mouse | Apple **Magic Mouse 2**: cursor, buttons and battery; no scrolling |
+| Gamepad | **8BitDo SN30 Pro**, see below |
+| Headphones | **P9A**, see below |
+
+## Gamepads
+
+A joystick or gamepad works as a keyboard and mouse: the d-pad, buttons and left stick type
+keys, the right stick moves the pointer, and pressing the sticks in clicks. The layout is read
+from the pad's own HID descriptor, so nothing is specific to one model.
+
+Select the pad in the control panel and click **Buttons…** to change what each control does.
+Rows light up as you press. The Default profile never changes; editing it makes a profile of
+your own, kept for that pad.
+
+## Headphones and speakers
+
+Pair them in the control panel (there is no passkey to type; theirs must be 0000, as nearly
+all are). **Bluetooth Audio** then works as an output in the Sound control panel, for
+everything that plays through the Sound Manager. It is chosen by itself when the headphones
+connect.
+
+When they are switched off, the sound moves to the Mac's own output, and back when they
+return, without reopening the program that plays. The Sound control panel shows where the
+sound goes, but reads it only when it opens or changes tabs.
+
+Any A2DP device should do: sound goes as SBC at 44.1 kHz, in the best quality the device
+accepts. **Sound Test…** plays a tune, and its
+**Save Log** button puts a report on the desktop if something is wrong.
 
 ## Bluetooth adapters
 
@@ -64,7 +98,7 @@ Sleep Assistant. It was tested with the internal module; with a DBT-120 it is un
 
 | file | version | goes in | what it does |
 |---|---|---|---|
-| `USB Bluetooth Support` | 18.7 | Extensions | the driver: USB transport, HCI, L2CAP, HID host, input injection |
+| `USB Bluetooth Support` | 18.7 | Extensions | the driver: USB transport, HCI, L2CAP, HID host, input injection, sound output |
 | `USBBluetoothSwitch` | 1.7 | Extensions | takes the internal A1044 module out of HID-proxy mode so the stack can own it. Not needed with a DBT-120 |
 | `Bluetooth` | 19.8 | Control Panels | scan, pair, delete, disconnect, rename; per-device details; the wake option |
 | `Bluetooth Strip` | 2.7 | Control Strip Modules | battery gauge, device switching, quick access |
@@ -96,6 +130,16 @@ error and no other symptom.
   USB 2.0 (EHCI) extension on a G4 MDD FW800, with a ROM that leaves the Bluetooth module's
   USB port to Mac OS.
 
+- **Gamepads and headphones pair with passkey 0000 only.**
+- A gamepad's battery level may be missing: the SN30 Pro refuses the request for it.
+- The control panel's Status column follows two connected devices at a time; a third can read
+  as disconnected while it works.
+- A program that was already playing when headphones connect for the first time has to be
+  reopened to play on them. Mac OS says the same when an output is chosen by hand.
+- **Not tested with sound:** sleep and wake, headphones going out of range or running out of
+  battery, headphones with a keyboard or mouse and a gamepad all in use, any headphones but
+  the P9A, the A1044 module and the DBT-120.
+
 ## Building
 
 Requires [Retro68](https://github.com/autc04/Retro68) with the PowerPC toolchain.
@@ -111,8 +155,10 @@ than ship quietly: the counter-block layout shared by four binaries, every BTsta
 timer being added to the run loop, the version stamps in every 'vers' resource, and the
 driver's PEF export hashing.
 
-Off-target unit tests (report decoding, UTF-8 conversion, the HID identity rules) run with the
-host compiler:
+The GitHub workflow builds the driver, the control panel and the Control Strip module.
+
+Off-target unit tests (report decoding, UTF-8 conversion, the HID identity rules, gamepad
+descriptors, sound packets) run with the host compiler:
 
 ```
 tests/run-tests.sh
@@ -127,6 +173,9 @@ personal benefit and not for any commercial purpose or monetary gain**. That res
 carries over to this project and to anything built from it. Commercial licensing is BlueKitchen's
 to grant, not ours; see their contact details in the licence. This project's changes to
 BTstack are listed in `vendor/btstack/CLAUDE-OS9-PATCHES.md`.
+
+**The SBC encoder** in `vendor/btstack/3rd-party/bluedroid` comes with BTstack and is Android's,
+© The Android Open Source Project and Broadcom, under the Apache License 2.0.
 
 **"Bluetooth Control Center"**, © 2003 Benjamin S. Ralston, is the only known prior OS 9
 Bluetooth effort, and reading it is what settled how to fill Apple's USB parameter blocks and

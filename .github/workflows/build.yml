@@ -2,7 +2,6 @@ name: build
 
 on:
   push:
-    branches: [ibook-g4, audio]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +20,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      # Get Info and the Extensions Manager then tell a test build from a release.
+      - name: Name the build after its commit
+        run: |
+          for f in bt_probe.r cpanel/bt_panel.r csm/bt_csm.r; do
+            sed -i -E "s/\"OS 9 Bluetooth ([0-9.]+)\"/\"OS 9 Bluetooth \1+${GITHUB_SHA::7}\"/" "$f"
+            grep -q "+${GITHUB_SHA::7}\"" "$f"
+          done
 
       - name: Host tests
         run: bash tests/run-tests.sh
@@ -50,7 +57,7 @@ jobs:
             -e INTERFACESFILE=/tmp/mpw/MPW-GM.img.bin \
             "$RETRO68_IMAGE" bash -euxc '
               tc=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
-              # Four separate projects, built side by side; the first failure fails the job.
+              # Three separate projects, built side by side; the first failure fails the job.
               one() {
                 cmake -S "$1" -B "/tmp/$2" -DCMAKE_TOOLCHAIN_FILE="$tc"
                 cmake --build "/tmp/$2" -j2
@@ -58,12 +65,10 @@ jobs:
               one . build & p1=$!
               one cpanel panel & p2=$!
               one csm csm & p3=$!
-              one sbc-bench sbc & p4=$!
-              wait $p1; wait $p2; wait $p3; wait $p4
+              wait $p1; wait $p2; wait $p3
               cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
               cp /tmp/panel/Bluetooth.bin out/Bluetooth-Control-Panel.bin
               cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin
-              cp /tmp/sbc/SBCSpeed.bin out/SBC-Speed.bin
               chmod a+r out/*.bin
             '
           ls -l out

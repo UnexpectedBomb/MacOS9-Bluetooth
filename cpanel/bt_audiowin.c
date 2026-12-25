@@ -1,6 +1,6 @@
 /*
  * bt_audiowin.c -- the Sound Test window: plays the driver's test tune on headphones or a
- * speaker, shows how the connection does, and leaves "Bluetooth Audio Log" on the desktop.
+ * speaker, shows how the connection does, and saves "Bluetooth Audio Log" when asked to.
  */
 #include <Appearance.h>
 #include <Controls.h>
@@ -12,6 +12,7 @@
 #include <Gestalt.h>
 #include <Quickdraw.h>
 #include <Script.h>
+#include <Sound.h>
 #include <ToolUtils.h>
 #include <Windows.h>
 #include <stdio.h>
@@ -153,7 +154,7 @@ static Boolean SaveLog(void)
                "made %lu, sent %lu\r\r", gSh->blocks, gSh->subbands, gSh->snr, gSh->payload,
             gSh->perPacket, gSh->made, gSh->sent);
     if (e == noErr) e = Put(ref, s);
-    /* the Bluetooth Sound extension's side */
+    /* the sound output's side */
     {
         long         g = 0;
         BTSoundLink *k;
@@ -198,13 +199,13 @@ static ControlHandle NewPush(short left, short right, ConstStr255Param title)
     return NewControl(gAWin, &r, title, true, 0, 0, 1, pushButProc, 0);
 }
 
-Boolean AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long lo,
+void AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long lo,
                        const char *deviceName,
                        void (*send)(unsigned long, unsigned long, unsigned long))
 {
     EventRecord   e;
     Rect          r;
-    ControlHandle play, close;
+    ControlHandle play, save, close;
     Boolean       go = true, busy = false;
 
     gSh = sh; gName = deviceName;
@@ -213,10 +214,11 @@ Boolean AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long l
     r.right  = (short)(r.left + kWide);
     r.bottom = (short)(r.top + kHigh);
     gAWin = NewCWindow(NULL, &r, "\pSound Test", false, movableDBoxProc, (WindowPtr)-1L, false, 0);
-    if (gAWin == NULL) return true;
+    if (gAWin == NULL) return;
     SetPort(gAWin);
     (void)SetThemeWindowBackground(gAWin, kThemeBrushDialogBackgroundActive, false);
     play  = NewPush(kWide - 196, kWide - 106, "\pPlay");
+    save  = NewPush(20, 110, "\pSave Log");
     close = NewPush(kWide - 94, kWide - 14, "\pClose");
     PanelMenusModal(true);
     ShowWindow(gAWin);
@@ -260,6 +262,10 @@ Boolean AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long l
             GlobalToLocal(&p);
             if (FindControl(p, gAWin, &c) != 0 && c != NULL && TrackControl(c, p, NULL) != 0) {
                 if (c == close) go = false;
+                else if (c == save) {
+                    if (!SaveLog()) SysBeep(30);
+                    else SetControlTitle(save, "\pSaved");
+                }
                 else if (c == play) (*send)(busy ? kCmdAudioStop : kCmdAudioTest, hi, lo);
             }
             break;
@@ -273,5 +279,4 @@ Boolean AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long l
     DisposeWindow(gAWin);
     gAWin = NULL;
     PanelRedraw();
-    return SaveLog();
 }

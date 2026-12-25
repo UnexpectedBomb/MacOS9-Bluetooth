@@ -13,8 +13,6 @@
  * Notification Manager. Until it is there, or if there is no other output, the sound is
  * thrown away at the same pace: a program that waits for its sound to end must never wait for
  * ever.
- *
- * The shape is that of the iBook Sound extension (MacOS9-Audio).
  */
 #include <Components.h>
 #include <MacMemory.h>

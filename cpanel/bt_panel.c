@@ -6293,9 +6293,7 @@ static void TestSound(const DispRow *d)
     }
     strncpy(name, RowNameOf(d), sizeof(name) - 1);
     name[sizeof(name) - 1] = 0;
-    if (!AudioWindowRun(sh, hi, lo, name, SendCommand))
-        PadAlert("The sound test log could not be saved.",
-                 "Check that the startup disk is not full or locked.");
+    AudioWindowRun(sh, hi, lo, name, SendCommand);
 }
 
 static void EditPadButtons(const DispRow *d)
