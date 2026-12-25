@@ -2042,10 +2042,7 @@ static short IconForCoD(unsigned long cod)
         if ((minor & 0x30) == 0x30) return kIconKeyboard;
         return kIconGenericBT;      /* a Peripheral that is neither */
     }
-    /* Every audio minor maps to the one headphones glyph. NameForCoD distinguishes
-     * nine of them in TEXT because that is the crowded case, but nine 16x16 audio
-     * icons would be nine near-identical smudges. */
-    if (major == 4) return kIconAudio;
+    /* Audio devices get the Bluetooth mark, as gamepads do, until kIconAudio is redrawn. */
     if (major == 2) return kIconPhone;
     if (major == 1) return kIconComputer;
     return kIconGenericBT;
