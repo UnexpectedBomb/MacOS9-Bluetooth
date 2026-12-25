@@ -110,10 +110,19 @@ int main(void)
         p[5] = 0xA0; p[6] = 0x80;
         ok(BT_PadPointerRead(&m, p, 12, &s) && s.x > 0 && s.x < 16 && s.y == 0, "slow near the centre");
         p[10] = 0x40;
-        ok(BT_PadPointerRead(&m, p, 12, &s) && s.click == 1, "pressed in");
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 1, "pressed in is a click");
         ok(BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == 0, "and types nothing");
         p[1] = 6;
-        ok(!BT_PadPointerRead(&m, p, 3, &s) && s.click == 1, "another report leaves it");
+        ok(!BT_PadPointerRead(&m, p, 3, &s) && s.buttons == 1, "another report leaves it");
+        p[1] = 3; p[9] = 0; p[10] = 0x02;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 1
+           && BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == 0, "R2 is the left button");
+        p[10] = 0x01;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 2
+           && BT_PadDecode(&m, p, 12, &r) && r.nKeys == 0 && r.mods == BT_MOD_LCTRL,
+           "L2 is the right button, with Control");
+        p[10] = 0;
+        ok(BT_PadPointerRead(&m, p, 12, &s) && s.buttons == 0, "let go");
     }
 
     printf("=== PlayStation 4 shape\n");
@@ -131,6 +140,8 @@ int main(void)
             BTPadMap t = m;
             memset(&s, 0, sizeof s);
             ok(BT_PadPointerRead(&m, p, 11, &s) && m.stick == 0, "triggers at 0: Z, Rz is the stick");
+            p[7] = 0x08;
+            ok(BT_PadPointerRead(&m, p, 11, &s) && s.buttons == 1, "R2 here too");
             p[4] = p[5] = 0; p[9] = p[10] = 0x80;
             ok(BT_PadPointerRead(&t, p, 11, &s) && t.stick == 1, "and the reverse layout");
         }

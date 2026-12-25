@@ -269,10 +269,10 @@ int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len
      * leave some unused; and the PC one, which PlayStation pads share. */
     static const unsigned char kAndroid[BT_PAD_BUTTONS] = {
         0x28, 0x2C, 0,    0xE2, 0xE0, 0,    0xE1, 0x2B,
-        0x1D, 0x1B, 0x29, 0x13, 0,    0,    0,    0
+        0xE0, 0,    0x29, 0x13, 0,    0,    0,    0
     };
     static const unsigned char kPC[BT_PAD_BUTTONS] = {
-        0xE0, 0x2C, 0x28, 0xE2, 0xE1, 0x2B, 0x1D, 0x1B,
+        0xE0, 0x2C, 0x28, 0xE2, 0xE1, 0x2B, 0xE0, 0,
         0x29, 0x13, 0,    0,    0,    0,    0,    0
     };
     const unsigned char *keys;
@@ -361,6 +361,10 @@ static short Speed(long v)
 int BT_PadPointerRead(BTPadMap *map, const unsigned char *p, unsigned short len,
                       BTPadPointer *s)
 {
+    static const unsigned char kAndroid[3] = { 14, 9, 8 };  /* stick, right, left trigger */
+    static const unsigned char kPC[3]      = { 11, 7, 6 };
+    const unsigned char *at;
+    unsigned char held = 0;
     long  v[2][2], b;
     short i, have[2], rest[2], any = 0;
 
@@ -377,10 +381,13 @@ int BT_PadPointerRead(BTPadMap *map, const unsigned char *p, unsigned short len,
         s->y = Speed(v[map->stick][1]);
         any = 1;
     }
-    if (Read(&map->button[map->nButtons >= 15 ? 14 : 11], p, len, &b)) {
-        s->click = (unsigned char)(b != 0);
-        any = 1;
+    at = (map->nButtons >= 15) ? kAndroid : kPC;
+    for (i = 0, have[0] = 0; i < 3; i++) {
+        if (!Read(&map->button[at[i]], p, len, &b)) continue;
+        have[0] = 1;
+        if (b != 0) held |= (unsigned char)(i == 2 ? 2 : 1);
     }
+    if (have[0]) { s->buttons = held; any = 1; }
     return any;
 }
 

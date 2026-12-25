@@ -65,7 +65,7 @@ resource 'vers' (2) {
     0x02, 0x70, 0x80, 0x00,
     0,
     "2.7",
-    "OS 9 Bluetooth 18.7 ibook7"
+    "OS 9 Bluetooth 18.7 ibook8"
 };
 
 /* ---- Finder bundle ---------------------------------------------------------- *

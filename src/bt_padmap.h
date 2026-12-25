@@ -47,20 +47,22 @@ unsigned short BT_PadFindDescriptor(const unsigned char *attr, unsigned short le
 /* A framed input report (A1 ...) as the keyboard report that plays the same keys, for
  * BT_KeyEvents with a BTKeyState of its own. Returns 0 if it carries no controls.
  *
- *     d-pad, stick   arrows       left shoulder   Shift    left trigger   Z
- *     south button   Space        right shoulder  Tab      right trigger  X
+ *     d-pad, stick   arrows       left shoulder   Shift    left trigger   Control
+ *     south button   Space        right shoulder  Tab
  *     east           Return       select          Escape
  *     west           Control      start           P
  *     north          Option
  *
- * The second stick is the pointer's: BT_PadPointer. */
+ * The second stick and the triggers are the pointer's: BT_PadPointer. The left trigger holds
+ * Control too, because a right click on Mac OS 9 is a Control-click. */
 int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len,
                  BTHidReport *out);
 
 /* The second stick, for the pointer. */
 typedef struct {
     short         x, y;         /* speed, -256..256, right and down positive */
-    unsigned char click;        /* the stick is pressed in */
+    unsigned char buttons;      /* 1 = left: right trigger or the stick pressed in
+                                 * 2 = right: left trigger */
     long          carryX, carryY;
 } BTPadPointer;
 

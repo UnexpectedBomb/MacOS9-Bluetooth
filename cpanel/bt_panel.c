@@ -1106,6 +1106,7 @@ static short   gScanRows = 0;
 static unsigned long gKeyHi[kMaxKeys], gKeyLo[kMaxKeys];
 static short         gKeyRows = 0;
 static short         gLastKeyCount = -1;
+static unsigned long gLastKeyPub = 0;       /* the driver's confirmed mask, as last read */
 
 /* Rows shown = scan results, plus any bond no scan result covers. */
 #define kMaxRows (kMaxScan + kMaxKeys)
@@ -1932,7 +1933,11 @@ static const char *KindForCoD(unsigned long cod)
     case 2:  return "Phone";
     case 3:  return "Network";
     case 4:  return "Audio";
-    case 5:  return "Peripheral";
+    case 5:
+        if (cod & 0x40UL)  return "Keyboard";          /* and keyboard with pointer */
+        if (cod & 0x80UL)  return "Mouse";
+        if (CodIsPad(cod)) return (((cod >> 2) & 0x0FUL) == 1) ? "Joystick" : "Gamepad";
+        return "Peripheral";
     case 6:  return "Imaging";
     case 7:  return "Wearable";
     case 8:  return "Toy";
@@ -3204,7 +3209,8 @@ static Boolean PollScan(void)
         short k = (short)gBlock[kWKeyCount];
         if (k < 0) k = 0;
         if (k > kMaxKeys) k = kMaxKeys;
-        if (k != gLastKeyCount) {
+        /* The mask too: a device confirms its bond when it connects, count unchanged. */
+        if (k != gLastKeyCount || gBlock[kWKeyHandedMask] != gLastKeyPub) {
             short i, n = 0, d, dn = 0;
             unsigned long mask = 0, pub = gBlock[kWKeyHandedMask];
 
@@ -3251,6 +3257,7 @@ static Boolean PollScan(void)
             gKeyHandedMask = mask;
             /* ⚠ Track the DRIVER's count, not ours, or change detection stops firing. */
             gLastKeyCount  = k;
+            gLastKeyPub    = pub;
             MergeBonded();
             RefreshList();
             changed = true;
