@@ -165,6 +165,14 @@ static Boolean SaveLog(void)
                     k->loud, k->ticks, BT_SndHeld(k), k->lost, k->worstLateMs, k->volume);
         }
         if (e == noErr) e = Put(ref, s);
+        if (g != 0 && ((BTSoundLink *)g)->version == BT_SND_VERS) {
+            k = (BTSoundLink *)g;
+            sprintf(s, "speakers: state %lu, opened %lu, error %lX, buffers %lu, died %lu\r"
+                       "component: %08lX, step %lu, error %lX, entry %08lX, block %08lX\r\r",
+                    k->speakers, k->spkOpens, k->spkErr, k->spkBuffers, k->spkLost,
+                    k->component, k->regStep, k->regErr, k->regMain, (unsigned long)k);
+            if (e == noErr) e = Put(ref, s);
+        }
     }
     first = gSh->logCount > BT_AVLOG_SIZE ? gSh->logCount - BT_AVLOG_SIZE : 0;
     for (k = first; k < gSh->logCount && e == noErr; k++) {

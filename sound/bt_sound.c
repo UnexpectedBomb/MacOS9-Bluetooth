@@ -1,20 +1,25 @@
 /*
- * bt_sound.c -- "Bluetooth Sound": Bluetooth headphones and speakers as a sound output of
- * Mac OS 9, chosen in the Sound control panel.
+ * bt_sound.c -- Bluetooth headphones and speakers as a sound output of Mac OS 9, chosen in the
+ * Sound control panel.
  *
- * A Component Manager file (type 'thng') for the Extensions folder, holding one 'sdev'
- * component in PowerPC code. Apple's mixer mixes; a Time Manager task takes the result at the
- * pace of the clock and puts it in the ring of bt_sndlink.h, from where the driver sends it.
+ * One 'sdev' component in PowerPC code. It is a code fragment of its own that travels inside
+ * the driver; src/bt_sndreg.c loads and registers it. Apple's mixer mixes; a Time Manager task
+ * takes the result at the pace of the clock and puts it in the ring of bt_sndlink.h, from where
+ * the driver sends it.
  *
- * With no headphones the sound is still taken, and thrown away: a program that waits for its
- * sound to end must never wait for ever.
+ * A program stays with the output it opened, so while the headphones are away the sound has
+ * to go on from here: it is played on another output, the Mac's speakers, through a sound
+ * channel of our own. That channel is opened and closed at task level, by way of the
+ * Notification Manager. Until it is there, or if there is no other output, the sound is
+ * thrown away at the same pace: a program that waits for its sound to end must never wait for
+ * ever.
  *
- * The component may be unloaded whenever nobody has it open, so nothing is kept from one
- * opening to the next. The shape is that of the iBook Sound extension (MacOS9-Audio).
+ * The shape is that of the iBook Sound extension (MacOS9-Audio).
  */
 #include <Components.h>
 #include <MacMemory.h>
 #include <MixedMode.h>
+#include <Notification.h>
 #include <ShutDown.h>
 #include <Sound.h>
 #include <Timer.h>
@@ -27,6 +32,14 @@
 #define kMaxLateUs   200000UL               /* after a longer stall, no flood */
 #define kStartVolume 0x00800080L            /* half: these are on somebody's ears */
 #define kPrefType    'BTsn'
+#define kSubType     'BTsn'
+#define kSpkFrames   1024
+#define kAwayTicks   100                    /* of 5 ms: half a second without headphones */
+#define kDeadTicks   200                    /* the speakers asked for nothing for a second */
+#define kRetryTicks  400
+#define kMaxOpens    100                    /* a channel that died is left behind, not freed */
+
+enum { kSpkClosed = 0, kSpkPlaying, kSpkClosing };
 
 typedef struct { long volume; short mute; } Settings;
 
@@ -44,6 +57,17 @@ static TimerUPP           gTimerUPP;
 static UInt32             gLastUs, gOwed;   /* gOwed: frames * 10000 */
 static long               gVolume = kStartVolume;       /* right high word, left low; 0x100 = full */
 static short              gMute;
+
+/* the speakers */
+static Component          gSpkDev;
+static SndChannelPtr      gSpkChan;
+static SndDoubleBufferHeader gSpkHead;
+static SndDoubleBackUPP   gSpkUPP;
+static NMRec              gNM;
+static NMUPP              gNMUPP;
+static volatile int       gNMQueued;
+static volatile int       gSpk;             /* kSpk... */
+static volatile long      gAwayFor, gSpkIdle, gSpkWait;
 
 /* ---- settings ---- */
 
@@ -83,14 +107,15 @@ static void NoteVolume(void)
 
 /* ---- at interrupt time ---- */
 
-/* out == NULL: skip them. */
-static void CopyFrames(SInt16 *out, long frames)
+/* out == NULL: skip them. full: for the speakers, which have a volume of their own. */
+static void CopyFrames(SInt16 *out, long frames, int full)
 {
     long l = gMute ? 0 : gVolume & 0xFFFF, r = gMute ? 0 : (gVolume >> 16) & 0xFFFF;
     int  stereo = gSource->numChannels == 2, wide = gSource->sampleSize == 16;
     long i, step = (stereo ? 2 : 1) * (wide ? 2 : 1);
 
     if (out == NULL) { gFrom += frames * step; return; }
+    if (full) l = r = 0x100;
     if (l > 0x100) l = 0x100;
     if (r > 0x100) r = 0x100;
     for (i = 0; i < frames; i++, gFrom += step) {
@@ -120,6 +145,21 @@ static int IsQuiet(void)
     return 1;
 }
 
+/* Asks the mixer for more when nothing is left. */
+static void NeedSource(void)
+{
+    if (gLeft > 0) return;
+    gSource = NULL;
+    gLeft   = 0;
+    if (gMixer != NULL && SoundComponentGetSourceData(gMixer, &gSource) == noErr
+        && gSource != NULL && gSource->sampleCount > 0 && gSource->buffer != NULL) {
+        gFrom  = gSource->buffer;
+        gLeft  = gSource->sampleCount;
+        gQuiet = IsQuiet();
+        if (!gQuiet) gLink->loud++;
+    }
+}
+
 static void Take(long want)
 {
     while (want > 0) {
@@ -127,17 +167,7 @@ static void Take(long want)
         SInt16 *out = NULL;
         long    n = want;
 
-        if (gLeft <= 0) {
-            gSource = NULL;
-            gLeft   = 0;
-            if (gMixer != NULL && SoundComponentGetSourceData(gMixer, &gSource) == noErr
-                && gSource != NULL && gSource->sampleCount > 0 && gSource->buffer != NULL) {
-                gFrom = gSource->buffer;
-                gLeft = gSource->sampleCount;
-                gQuiet = IsQuiet();
-                if (!gQuiet) gLink->loud++;
-            }
-        }
+        NeedSource();
         if (gLink->ready && ((gLeft > 0 && !gQuiet) || gLink->running)) {
             out = BT_SndRoom(gLink, &room);
             if (room == 0) { out = NULL; gLink->lost += (unsigned long)(gLeft > 0 && gLeft < n ? gLeft : n); }
@@ -145,7 +175,7 @@ static void Take(long want)
         }
         if (gLeft > 0) {
             if (n > gLeft) n = gLeft;
-            CopyFrames(out, n);
+            CopyFrames(out, n, 0);
             gLeft -= n;
         } else if (out != NULL) {
             long i;
@@ -154,6 +184,67 @@ static void Take(long want)
         if (out != NULL) gLink->head += (unsigned long)n;   /* last: now they are there */
         want -= n;
     }
+}
+
+/* The speakers want a buffer. While they play, theirs is the pace and Tick takes nothing. */
+static pascal void SpeakersWant(SndChannelPtr chan, SndDoubleBufferPtr b)
+{
+    SInt16 *out = (SInt16 *)b->dbSoundData;
+    long    done = 0, i;
+
+    if (chan == gSpkChan && gSpk == kSpkPlaying) {
+        gSpkIdle = 0;
+        gLink->spkBuffers++;
+        while (done < kSpkFrames) {
+            long n;
+            NeedSource();
+            if (gLeft <= 0) break;
+            n = kSpkFrames - done < gLeft ? kSpkFrames - done : gLeft;
+            CopyFrames(out + 2 * done, n, 1);
+            gLeft -= n;
+            done  += n;
+        }
+    }
+    for (i = 2 * done; i < 2 * kSpkFrames; i++) out[i] = 0;
+    b->dbNumFrames = kSpkFrames;
+    b->dbFlags    |= dbBufferReady;
+}
+
+static void SetSpk(int state)
+{
+    gSpk = state;
+    gLink->speakers = (unsigned long)state;
+}
+
+static void AskForTask(void)
+{
+    if (gNMQueued || gNMUPP == NULL) return;
+    gNMQueued = 1;
+    if (NMInstall(&gNM) != noErr) gNMQueued = 0;
+}
+
+/* Every tick: should the sound be on the speakers? */
+static void WatchHeadphones(void)
+{
+    if (gLink->present) {
+        gAwayFor = 0;
+        /* Back: Tick takes the sound again from now on; the channel is closed in a moment. */
+        if (gSpk == kSpkPlaying) SetSpk(kSpkClosing);
+    } else if (gAwayFor < kAwayTicks) gAwayFor++;
+
+    if (gSpkWait > 0) gSpkWait--;
+    if (gSpk == kSpkPlaying) {
+        if (++gSpkIdle > kDeadTicks) {
+            /* Gone with the program that was in front when it was opened, most likely. It is
+             * not ours to dispose of any more. */
+            gSpkChan = NULL;
+            gLink->spkLost++;
+            SetSpk(kSpkClosed);
+        }
+    } else if (gSpk == kSpkClosing) AskForTask();
+    /* Without waiting for a sound: a short one would be over before the channel is open. */
+    else if (gAwayFor >= kAwayTicks && gSpkWait == 0
+             && gLink->spkOpens < kMaxOpens) AskForTask();
 }
 
 static UInt32 Now(void)
@@ -173,8 +264,93 @@ static pascal void Tick(TMTaskPtr task)
     gOwed += us * 441;                      /* 44100 a second = 441 / 10000 a microsecond */
     n = gOwed / 10000;
     gOwed -= n * 10000;
-    Take((long)n);
+    WatchHeadphones();
+    if (gSpk != kSpkPlaying) Take((long)n);
     PrimeTime((QElemPtr)task, kTickMs);
+}
+
+/* ---- the speakers, at task time ---- */
+
+static void CloseSpeakers(void)
+{
+    SndChannelPtr c = gSpkChan;
+    gSpkChan = NULL;
+    SetSpk(kSpkClosed);
+    if (c == NULL) return;
+    (void)SndDisposeChannel(c, true);
+    DisposePtr((Ptr)c);
+}
+
+static OSErr OpenOn(Component dev)
+{
+    OSErr         err;
+    SndChannelPtr c = (SndChannelPtr)NewPtrSysClear((Size)sizeof(SndChannel));
+    int           k;
+
+    if (c == NULL) return memFullErr;
+    c->qLength = stdQLength;
+    err = SndNewChannel(&c, kUseOptionalOutputDevice, (long)dev, NULL);
+    if (err != noErr) { DisposePtr((Ptr)c); return err; }
+    for (k = 0; k < 2; k++) {
+        SndDoubleBufferPtr b = gSpkHead.dbhBufferPtr[k];
+        if (b == NULL)
+            b = (SndDoubleBufferPtr)NewPtrSysClear((Size)sizeof(SndDoubleBuffer) + kSpkFrames * 4);
+        gSpkHead.dbhBufferPtr[k] = b;
+        if (b == NULL) { err = memFullErr; break; }
+        BlockZero(b->dbSoundData, kSpkFrames * 4);
+        b->dbNumFrames = kSpkFrames;
+        b->dbFlags     = dbBufferReady;
+    }
+    gSpkHead.dbhNumChannels = 2;
+    gSpkHead.dbhSampleSize  = 16;
+    gSpkHead.dbhSampleRate  = kRate44100;
+    gSpkHead.dbhDoubleBack  = gSpkUPP;
+    if (err == noErr) err = SndPlayDoubleBuffer(c, &gSpkHead);
+    if (err != noErr) {
+        (void)SndDisposeChannel(c, true);
+        DisposePtr((Ptr)c);
+        return err;
+    }
+    gSpkIdle = 0;
+    gSpkDev  = dev;
+    gSpkChan = c;
+    SetSpk(kSpkPlaying);                    /* last: from here on it takes the sound */
+    return noErr;
+}
+
+/* The first output that is not this one and works. */
+static void OpenSpeakers(void)
+{
+    ComponentDescription cd, is;
+    Component c = 0;
+    OSErr     err = noHardwareErr;
+    THz       zone = GetZone();
+
+    gSpkWait = kRetryTicks;
+    if (gSpkUPP == NULL) return;
+    gLink->spkOpens++;
+    SetZone(SystemZone());
+    cd.componentType         = kSoundOutputDeviceType;
+    cd.componentSubType      = 0;
+    cd.componentManufacturer = 0;
+    cd.componentFlags        = 0;
+    cd.componentFlagsMask    = 0;
+    while (gSpk == kSpkClosed && (c = FindNextComponent(c, &cd)) != 0) {
+        if (GetComponentInfo(c, &is, NULL, NULL, NULL) != noErr
+            || is.componentSubType == kSubType) continue;
+        err = OpenOn(c);
+    }
+    SetZone(zone);
+    gLink->spkErr = 0x10000UL | (unsigned long)(unsigned short)err;
+}
+
+static pascal void AtTask(NMRecPtr rec)
+{
+    (void)NMRemove(rec);
+    gNMQueued = 0;
+    if (gMixer == NULL) return;
+    if (gSpk == kSpkClosing) CloseSpeakers();
+    else if (gSpk == kSpkClosed && !gLink->present) OpenSpeakers();
 }
 
 /* ---- starting and stopping, at task time ---- */
@@ -184,6 +360,7 @@ static pascal void OnShutDown(short stage)
     (void)stage;
     gMixer = NULL;
     if (gTimerUPP != NULL) RmvTime((QElemPtr)&gTimer);
+    SetSpk(kSpkClosed);                     /* its channel now plays silence */
     SaveSettings();
 }
 static RoutineDescriptor gShutDownRD = BUILD_ROUTINE_DESCRIPTOR(uppShutDwnProcInfo, OnShutDown);
@@ -196,7 +373,11 @@ static void StopTimer(void)
         DisposeTimerUPP(gTimerUPP);
         gTimerUPP = NULL;
     }
-    if (gLink != NULL) gLink->inUse = 0;
+    if (gNMQueued) { (void)NMRemove(&gNM); gNMQueued = 0; }
+    if (gLink != NULL) {
+        CloseSpeakers();
+        gLink->inUse = 0;
+    }
 }
 
 static int StartTimer(void)
@@ -204,11 +385,16 @@ static int StartTimer(void)
     THz zone = GetZone();                   /* the descriptor must outlive any program */
     SetZone(SystemZone());
     gTimerUPP = NewTimerUPP(Tick);
+    if (gSpkUPP == NULL) gSpkUPP = NewSndDoubleBackUPP(SpeakersWant);
+    if (gNMUPP == NULL) gNMUPP = NewNMUPP(AtTask);
     SetZone(zone);
     if (gTimerUPP == NULL) return 0;
+    gNM.qType  = nmType;                    /* no text, no icon: only a turn at task level */
+    gNM.nmResp = gNMUPP;
+    gAwayFor = gSpkWait = 0;
     gLeft = 0;
     gOwed = 0;
-    gLink->worstLateMs = gLink->lost = 0;
+    gLink->worstLateMs = gLink->lost = gLink->spkOpens = 0;
     gLink->inUse = 1;
     NoteVolume();
     gTimer.tmAddr     = gTimerUPP;
@@ -261,10 +447,19 @@ static ComponentResult List(void *infoPtr, const void *values, short count, long
     return noErr;
 }
 
+/* While the speakers play, volume and mute are the speakers'. */
+static int IsVolume(OSType selector)
+{
+    return gSpk == kSpkPlaying
+        && (selector == siHardwareVolume || selector == siHardwareMute
+            || selector == siSpeakerVolume || selector == siSpeakerMute);
+}
+
 static ComponentResult GetInfo(SoundSource source, OSType selector, void *p)
 {
     static const short kSizes[1] = { 16 }, kChannels[1] = { 2 };
     static const UnsignedFixed kRates[1] = { kRate44100 };
+    if (IsVolume(selector)) return GetSoundOutputInfo(gSpkDev, selector, p);
     switch (selector) {
     case siSampleSize:          *(short *)p = 16; return noErr;
     case siSampleSizeAvailable: return List(p, kSizes, 1, sizeof(short));
@@ -287,6 +482,7 @@ static ComponentResult GetInfo(SoundSource source, OSType selector, void *p)
 
 static ComponentResult SetInfo(SoundSource source, OSType selector, void *p)
 {
+    if (IsVolume(selector)) return SetSoundOutputInfo(gSpkDev, selector, p);
     switch (selector) {
     case siSampleSize:     return (long)p == 16 ? noErr : siInvalidSampleSize;
     case siNumberChannels: return (long)p == 2 ? noErr : notEnoughHardwareErr;

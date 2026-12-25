@@ -12,7 +12,7 @@
 #define OS9BT_SNDLINK_H
 
 #define BT_SND_MAGIC  0x4254736EUL          /* 'BTsn', the Gestalt selector too */
-#define BT_SND_VERS   1UL
+#define BT_SND_VERS   2UL
 #define BT_SND_RING   16384UL               /* stereo frames, a power of two: 370 ms */
 #define BT_SND_RATE   44100UL
 
@@ -28,7 +28,12 @@ typedef struct {
     volatile unsigned long tail;            /* frames ever taken */
     volatile unsigned long ready;           /* headphones there and free */
     volatile unsigned long running;         /* the stream runs: send silence as well */
-    unsigned long spare[8];
+    volatile unsigned long present;         /* headphones connected, free or not */
+    /* the component again: the speakers, while the headphones are away */
+    volatile unsigned long speakers;        /* 0 closed, 1 playing, 2 to be closed */
+    volatile unsigned long spkOpens, spkErr, spkBuffers, spkLost;
+    /* the driver, at task level: see bt_sndreg.c */
+    unsigned long component, regStep, regErr, regMain;
     short pcm[BT_SND_RING * 2];             /* left, right */
 } BTSoundLink;
 

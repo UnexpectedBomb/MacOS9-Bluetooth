@@ -59,9 +59,7 @@ jobs:
               one cpanel panel & p2=$!
               one csm csm & p3=$!
               one sbc-bench sbc & p4=$!
-              one sound sound & p5=$!
-              wait $p1; wait $p2; wait $p3; wait $p4; wait $p5
-              cp /tmp/sound/BluetoothSound.bin out/Bluetooth-Sound.bin
+              wait $p1; wait $p2; wait $p3; wait $p4
               cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
               cp /tmp/panel/Bluetooth.bin out/Bluetooth-Control-Panel.bin
               cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin

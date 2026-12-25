@@ -242,6 +242,8 @@ static void WatchSound(void)
 
     if (gWantTune && gStreaming && gPauseMs == 0 && gSh.state == kAvOpen) Begin();
 
+    gLink->present = (unsigned long)gOpen;
+
     /* While the tune has the headphones, and while they are away, the sound goes nowhere. */
     if (!gOpen || gWantTune) {
         gLink->ready = 0;
@@ -262,7 +264,7 @@ static void WatchSound(void)
 
 void BT_AvGone(void)
 {
-    if (gLink != NULL) gLink->ready = gLink->running = 0;
+    if (gLink != NULL) gLink->present = gLink->ready = gLink->running = 0;
 }
 
 void BT_AvLinkSound(void *link)
