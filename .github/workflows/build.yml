@@ -51,6 +51,9 @@ jobs:
               cmake -S csm -B /tmp/csm -DCMAKE_TOOLCHAIN_FILE="$tc"
               cmake --build /tmp/csm
               cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin
+              cmake -S sbc-bench -B /tmp/sbc -DCMAKE_TOOLCHAIN_FILE="$tc"
+              cmake --build /tmp/sbc
+              cp /tmp/sbc/SBCSpeed.bin out/SBC-Speed.bin
               chmod a+r out/*.bin
             '
           ls -l out
