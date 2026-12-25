@@ -25,11 +25,19 @@ jobs:
       - name: Host tests
         run: bash tests/run-tests.sh
 
+      # The Internet Archive takes minutes to send it.
+      - uses: actions/cache@v4
+        with:
+          path: ~/mpw-dl
+          key: mpw-${{ env.MPW_SHA256 }}
+
       - name: Download Apple interfaces
         run: |
-          mkdir -p "$RUNNER_TEMP/dl"
+          mkdir -p ~/mpw-dl "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
-          curl -fsSL --retry 5 --retry-all-errors -o MPW-GM.img.bin "$MPW_URL"
+          [ -f ~/mpw-dl/MPW-GM.img.bin ] ||
+            curl -fsSL --retry 5 --retry-all-errors -o ~/mpw-dl/MPW-GM.img.bin "$MPW_URL"
+          cp ~/mpw-dl/MPW-GM.img.bin .
           echo "$MPW_SHA256  MPW-GM.img.bin" | sha256sum -c
 
       - name: Build
