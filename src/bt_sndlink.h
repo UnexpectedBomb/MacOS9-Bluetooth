@@ -12,7 +12,7 @@
 #define OS9BT_SNDLINK_H
 
 #define BT_SND_MAGIC  0x4254736EUL          /* 'BTsn', the Gestalt selector too */
-#define BT_SND_VERS   2UL
+#define BT_SND_VERS   3UL
 #define BT_SND_RING   16384UL               /* stereo frames, a power of two: 370 ms */
 #define BT_SND_RATE   44100UL
 
@@ -34,6 +34,9 @@ typedef struct {
     volatile unsigned long spkOpens, spkErr, spkBuffers, spkLost;
     /* the driver, at task level: see bt_sndreg.c */
     unsigned long component, regStep, regErr, regMain;
+    volatile unsigned long started, seen;   /* the choice at startup is made; `present` then */
+    volatile unsigned long shownFor, speakerDev, asked;     /* see bt_sndpatch.h */
+    unsigned long patch, chosen, setErr, wanted;
     short pcm[BT_SND_RING * 2];             /* left, right */
 } BTSoundLink;
 

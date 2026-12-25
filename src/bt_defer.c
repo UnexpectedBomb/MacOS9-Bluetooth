@@ -53,6 +53,7 @@
 #include "bt_pump.h"            /* the counters bt_probe.c mirrors */
 #include "bt_defer.h"
 #include "bt_keyfile.h"
+#include "bt_sndreg.h"
 #include "bt_inject.h"          /* BT_MouseServiceAtTask -- the cursor device */
 
 /* ⚠ STATIC, NOT ON THE STACK. NMInstall enqueues this record by POINTER and the
@@ -105,6 +106,7 @@ static pascal void bt_defer_resp(NMRecPtr nmReqPtr)
      * own flag and returns. Self-healing if a request is coalesced away: every dropped
      * report asks again. */
     BT_MouseServiceAtTask();
+    BT_SoundServiceAtTask();
     /* ★ and any owed low-battery warning. Last, because it can put a DIALOG in front
      * of the user: the file writes above must be on disk before anything blocks on a
      * click. */

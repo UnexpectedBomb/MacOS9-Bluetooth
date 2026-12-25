@@ -172,6 +172,10 @@ static Boolean SaveLog(void)
                     k->speakers, k->spkOpens, k->spkErr, k->spkBuffers, k->spkLost,
                     k->component, k->regStep, k->regErr, k->regMain, (unsigned long)k);
             if (e == noErr) e = Put(ref, s);
+            sprintf(s, "choice: started %lu, seen %lu, wanted %lu, chosen %08lX, error %lX, speakers "
+                       "%08lX, patch %08lX, asked %lu\r\r", k->started, k->seen, k->wanted, k->chosen,
+                    k->setErr, k->speakerDev, k->patch, k->asked);
+            if (e == noErr) e = Put(ref, s);
         }
     }
     first = gSh->logCount > BT_AVLOG_SIZE ? gSh->logCount - BT_AVLOG_SIZE : 0;

@@ -23,6 +23,7 @@
 #include "bt_avshare.h"
 #include "bt_avstream.h"
 #include "bt_sndlink.h"
+#include "bt_defer.h"
 
 /* Pairing ends with BTstack dropping the link, and a device that calls us needs a moment to
  * open its own channel first. */
@@ -243,6 +244,11 @@ static void WatchSound(void)
     if (gWantTune && gStreaming && gPauseMs == 0 && gSh.state == kAvOpen) Begin();
 
     gLink->present = (unsigned long)gOpen;
+    /* bt_sndreg.c has something to do at task level; asked again until it is done. */
+    if (gLink->component != 0 && (!gLink->started || gLink->seen != gLink->present)) {
+        static int wait;
+        if (--wait <= 0) { wait = 50; BT_DeferRequest(); }
+    }
 
     /* While the tune has the headphones, and while they are away, the sound goes nowhere. */
     if (!gOpen || gWantTune) {

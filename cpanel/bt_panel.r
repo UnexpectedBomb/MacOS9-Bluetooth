@@ -44,7 +44,7 @@ resource 'vers' (1) {
 resource 'vers' (2) {
     0x19, 0x80, finalStage, 0x00, verUS,
     "19.8",
-    "OS 9 Bluetooth 18.7 audio4"
+    "OS 9 Bluetooth 18.7 audio5"
 };
 
 /* ---- Finder bundle, so the supplied icon family actually shows -------------- *
