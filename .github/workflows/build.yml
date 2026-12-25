@@ -43,16 +43,16 @@ jobs:
             "$RETRO68_IMAGE" bash -euxc '
               tc=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
               cmake -S . -B /tmp/build -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/build
+              cmake --build /tmp/build -j"$(nproc)"
               cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
               cmake -S cpanel -B /tmp/panel -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/panel
+              cmake --build /tmp/panel -j"$(nproc)"
               cp /tmp/panel/Bluetooth.bin out/Bluetooth-Control-Panel.bin
               cmake -S csm -B /tmp/csm -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/csm
+              cmake --build /tmp/csm -j"$(nproc)"
               cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin
               cmake -S sbc-bench -B /tmp/sbc -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/sbc
+              cmake --build /tmp/sbc -j"$(nproc)"
               cp /tmp/sbc/SBCSpeed.bin out/SBC-Speed.bin
               chmod a+r out/*.bin
             '

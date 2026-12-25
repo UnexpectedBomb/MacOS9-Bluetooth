@@ -188,8 +188,8 @@ Boolean AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long l
     if (gAWin == NULL) return true;
     SetPort(gAWin);
     (void)SetThemeWindowBackground(gAWin, kThemeBrushDialogBackgroundActive, false);
-    play  = Button(kWide - 196, kWide - 106, "\pPlay");
-    close = Button(kWide - 94, kWide - 14, "\pClose");
+    play  = NewPush(kWide - 196, kWide - 106, "\pPlay");
+    close = NewPush(kWide - 94, kWide - 14, "\pClose");
     PanelMenusModal(true);
     ShowWindow(gAWin);
     DrawAll();
