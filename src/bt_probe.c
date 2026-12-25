@@ -44,7 +44,8 @@
 #include "bt_keyfile.h"
 #include "bt_padshare.h"
 #include "bt_avshare.h"
-#include "bt_a2dp.h"       /* link key persistence   (TASK level only)        */
+#include "bt_a2dp.h"
+#include "bt_sndlink_mac.h"       /* link key persistence   (TASK level only)        */
 #include "bt_inject.h"        /* M5: key injection; Init is TASK level only     */
 
 /* USB-IF Bluetooth HCI transport class triplet. */
@@ -5368,7 +5369,7 @@ static OSStatus ProbeInitialize(USBDeviceRef device, USBDeviceDescriptorPtr pDes
     BT_KeyFileLoad();
     BT_LoadShowAllFlag();
     BT_LoadPadProfiles();
-    BT_AvLinkSound();
+    BT_AvLinkSound(BT_SoundLinkGet());
     BT_LoadWakeFlag();       /* btwake1: sets gWakeAllowed and asks for the apply */
 
     /* ★★★★★★ v14.4: ASK FOR ONE TASK-LEVEL HOP, AND THIS IS WHY YOU HAD TO REBOOT TWICE
@@ -5501,7 +5502,7 @@ static OSStatus ProbeInitializeInterface(UInt32 interfaceNum,
      * level, and both of these need it. See the note there. */
     BT_DeferInit();
     BT_KeyFileLoad();
-    BT_AvLinkSound();
+    BT_AvLinkSound(BT_SoundLinkGet());
 
     InitPB(&gCfgPB, interfaceRef, ConfigStep);
     gCfgPB.usbRefcon = kConfigIface;     /* skip find/set-config/new-ref/set-iface */

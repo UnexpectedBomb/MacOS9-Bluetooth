@@ -6,7 +6,7 @@
  * Any sink: BTstack asks the device what it takes and settles on SBC, which every A2DP
  * device must accept, preferring 44.1 kHz joint stereo at the highest bitpool both allow.
  *
- * Everything here runs at secondary interrupt level, except BT_AvLinkSound.
+ * Everything here runs at secondary interrupt level.
  */
 #include <string.h>
 #include "btstack_config.h"
@@ -22,7 +22,6 @@
 #include "bt_a2dp.h"
 #include "bt_avshare.h"
 #include "bt_avstream.h"
-#define BT_SNDLINK_MAC
 #include "bt_sndlink.h"
 
 /* Pairing ends with BTstack dropping the link, and a device that calls us needs a moment to
@@ -266,9 +265,9 @@ void BT_AvGone(void)
     if (gLink != NULL) gLink->ready = gLink->running = 0;
 }
 
-void BT_AvLinkSound(void)
+void BT_AvLinkSound(void *link)
 {
-    if (gLink == NULL) gLink = BT_SoundLinkGet();
+    if (gLink == NULL) gLink = (BTSoundLink *)link;
 }
 
 void BT_AvTick(void)

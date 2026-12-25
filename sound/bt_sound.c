@@ -19,8 +19,7 @@
 #include <Sound.h>
 #include <Timer.h>
 
-#define BT_SNDLINK_MAC
-#include "../src/bt_sndlink.h"
+#include "../src/bt_sndlink_mac.h"
 
 #define kRate44100   0xAC440000UL
 #define kMixFrames   1024
@@ -31,6 +30,7 @@
 
 typedef struct { long volume; short mute; } Settings;
 
+static Str255             kPrefName = "\pBluetooth Sound";
 static BTSoundLink       *gLink;
 static int                gOpenCount, gDirty, gShutdownInstalled;
 static ComponentInstance  gMixer;
@@ -51,7 +51,7 @@ static void LoadSettings(void)
 {
     Handle h = NewHandle(sizeof(Settings));
     if (h == NULL) return;
-    if (GetSoundPreference(kPrefType, (StringPtr)"\pBluetooth Sound", h) == noErr
+    if (GetSoundPreference(kPrefType, kPrefName, h) == noErr
         && GetHandleSize(h) >= (Size)sizeof(Settings)) {
         gVolume = ((Settings *)*h)->volume;
         gMute   = ((Settings *)*h)->mute;
@@ -70,7 +70,7 @@ static void SaveSettings(void)
     if (h == NULL) return;
     ((Settings *)*h)->volume = gVolume;
     ((Settings *)*h)->mute   = gMute;
-    (void)SetSoundPreference(kPrefType, (StringPtr)"\pBluetooth Sound", h);
+    (void)SetSoundPreference(kPrefType, kPrefName, h);
     DisposeHandle(h);
 }
 

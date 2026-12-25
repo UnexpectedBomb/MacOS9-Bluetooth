@@ -6,7 +6,7 @@
  * makes it, at task level. The component writes the ring and `head`, the driver `tail`; each
  * word has one writer, so interrupt level needs no locks.
  *
- * Plain C apart from BT_SoundLinkGet, so tests/test_avstream.c runs it on the build host.
+ * Plain C (bt_sndlink_mac.h finds or makes the block), so tests/test_avstream.c runs it on the build host.
  */
 #ifndef OS9BT_SNDLINK_H
 #define OS9BT_SNDLINK_H
@@ -59,29 +59,5 @@ static __inline__ int BT_SndTake(BTSoundLink *k, short *out, unsigned long n, in
     k->tail += n;
     return 1;
 }
-
-#ifdef BT_SNDLINK_MAC
-#include <Gestalt.h>
-#include <MacMemory.h>
-/* Task level: it may allocate. */
-static BTSoundLink *BT_SoundLinkGet(void)
-{
-    long         v = 0;
-    BTSoundLink *k;
-    if (Gestalt((OSType)BT_SND_MAGIC, &v) == noErr) {
-        k = (BTSoundLink *)v;
-        return (k != NULL && k->magic == BT_SND_MAGIC && k->version == BT_SND_VERS) ? k : NULL;
-    }
-    k = (BTSoundLink *)NewPtrSysClear((Size)sizeof(BTSoundLink));
-    if (k == NULL) return NULL;
-    k->magic   = BT_SND_MAGIC;
-    k->version = BT_SND_VERS;
-    if (NewGestaltValue((OSType)BT_SND_MAGIC, (long)k) != noErr) {
-        DisposePtr((Ptr)k);
-        return NULL;
-    }
-    return k;
-}
-#endif
 
 #endif

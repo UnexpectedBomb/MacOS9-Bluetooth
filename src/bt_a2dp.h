@@ -1,9 +1,9 @@
 /* bt_a2dp.h -- sending sound to A2DP headphones and speakers. Interrupt level, except
- * BT_AvLinkSound; BT_AvShareGet is a plain address. See bt_a2dp.c. */
+ * BT_AvLinkSound and BT_AvShareGet, which only move an address. See bt_a2dp.c. */
 #ifndef OS9BT_A2DP_H
 #define OS9BT_A2DP_H
 
-void  BT_AvLinkSound(void);                                 /* task level: it may allocate */
+void  BT_AvLinkSound(void *link);                           /* a BTSoundLink, or NULL */
 void  BT_AvInit(void);                                      /* after l2cap and sdp_client */
 void  BT_AvAfterPairing(const unsigned char *addr6);
 void  BT_AvLinkUp(const unsigned char *addr6);              /* an audio device's link came up */

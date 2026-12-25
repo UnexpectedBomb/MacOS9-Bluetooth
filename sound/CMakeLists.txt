@@ -4,7 +4,7 @@ project(BluetoothSound C)
 # "Bluetooth Sound": headphones as a sound output of Mac OS 9. A Component Manager file for the
 # Extensions folder. Output: build/BluetoothSound.bin
 set(CMAKE_C_STANDARD 99)
-add_compile_options(-O2 -Wall -Wno-multichar)
+add_compile_options(-O2 -fno-strict-aliasing -Wall -Wno-multichar)
 set(TOP ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_library(BluetoothSoundLib SHARED bt_sound.c)
