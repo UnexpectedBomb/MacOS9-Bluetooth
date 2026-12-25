@@ -52,6 +52,7 @@ message(STATUS "${_bw_out}")
 add_application(Bluetooth
     bt_panel.c
     bt_padwin.c
+    bt_audiowin.c
     bt_panel.r
     TYPE     "APPL"
     CREATOR  "BTcp"

@@ -42,7 +42,9 @@
 #include "bt_btstack.h"       /* BT_StackInit / BT_StackState                   */
 #include "bt_defer.h"         /* the interrupt->task trampoline (TASK-level init) */
 #include "bt_keyfile.h"
-#include "bt_padshare.h"       /* link key persistence   (TASK level only)        */
+#include "bt_padshare.h"
+#include "bt_avshare.h"
+#include "bt_a2dp.h"       /* link key persistence   (TASK level only)        */
 #include "bt_inject.h"        /* M5: key injection; Init is TASK level only     */
 
 /* USB-IF Bluetooth HCI transport class triplet. */
@@ -2922,6 +2924,16 @@ static void BT_ServiceMailbox(void)
         gCB[kWCmdResult] = 0x100UL | 0UL;
         break;
 
+    case kCmdAudioShare:
+        gCB[kWCmdResult] = (unsigned long)BT_AvShareGet();
+        break;
+    case kCmdAudioTest:
+        BT_SetBlocked(0, 0, 0);         /* as Pair does: Disconnect refuses a device */
+        gCB[kWCmdResult] = 0x100UL | BT_AvTest(a0, a1);
+        break;
+    case kCmdAudioStop:
+        gCB[kWCmdResult] = 0x100UL | BT_AvStop();
+        break;
     case kCmdPadShare:
         gCB[kWCmdResult] = (unsigned long)BT_PadShareGet();
         break;
@@ -3041,6 +3053,17 @@ static OSStatus bt_pump_timer_sih(void *p1, void *p2)
     if (gDevice == kNoDeviceRef) { gTimerBail |= 4; return noErr; }
     if (gCB == NULL)             { gTimerBail |= 8; return noErr; }
 
+    /* The timer fires every 10 ms for the sake of sound; the rest wants 100. */
+    BT_AvTick();
+    {
+        static int sub;
+        if (++sub < 10) {
+            if (BT_AvPlaying()) BT_Pump();
+            return noErr;
+        }
+        sub = 0;
+    }
+
     gTimerRuns++;
     BT_ServiceMailbox();
     /* btwake1: the module's remote wakeup, one request per tick. See BT_WakePump. */
@@ -3081,7 +3104,7 @@ static OSStatus bt_pump_timer_sih(void *p1, void *p2)
 
 /* 100 ms: far below anything a user notices on a button, far above the cost of a
  * secondary interrupt, and fine resolution for BTstack timeouts measured in seconds. */
-#define kPumpTimerMs 100
+#define kPumpTimerMs 10                 /* the firing; the work above is every 10th */
 
 /* atTask: which attempt site this is, so the two return codes stay distinguishable. */
 static void BT_StartPumpTimerAt(int atTask)

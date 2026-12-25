@@ -48,6 +48,7 @@
 #include <string.h>
 
 #include "bt_padwin.h"
+#include "bt_audiowin.h"
 
 /* ---- the driver's counter block, exactly as BTCheck finds it --------------- *
  * ⚠ These MUST agree with the kW* enum in src/bt_probe.c. That agreement has been
@@ -1040,7 +1041,8 @@ static void DrawComponentMsg(void);
 static WindowPtr     gWin;
 static ListHandle    gList;
 static ControlHandle gDelete, gDisconnect, gConfigure, gSetup, gOnRadio, gOffRadio;
-static ControlHandle gButtons;     /* opens bt_padwin.c's window, for a gamepad */
+static ControlHandle gButtons;     /* Buttons, for a gamepad; Sound Test, for headphones */
+static Boolean       gButtonsIsSound;
 static ControlHandle gRename;      /* v15.3: sits under Pair, needs a selection */
 /* v12.3: button width, measured from the widest label at build time. */
 static short gBtnW = 120;
@@ -1233,6 +1235,7 @@ static Boolean CodIsPad(unsigned long cod)
 
 static Boolean CodIsDrivable(unsigned long cod)
 {
+    if (BT_CodIsAudio(cod)) return true;
     if (((cod >> 8) & 0x1F) != 5) return false;      /* not a Peripheral */
     return (Boolean)((cod & 0xC0UL) != 0 || CodIsPad(cod));   /* keyboard, pointer, pad */
 }
@@ -3699,11 +3702,11 @@ static void MakeControls(void)
         /* ⚠ EVERY label that shares gBtnW belongs here. "Rename..." is narrower than
          * "Scan For Devices" so it changes nothing today -- but a label left out of
          * this list is one that silently overflows its button the day it is reworded. */
-        const char *labels[6] = { "Scan For Devices", "Delete\311", "Disconnect",
-                                  "Pair\311", "Rename\311", "Buttons\311" };
+        const char *labels[7] = { "Scan For Devices", "Delete\311", "Disconnect",
+                                  "Pair\311", "Rename\311", "Buttons\311", "Sound Test\311" };
         TextFont(systemFont); TextSize(12);
         wNeed = 0;
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < 7; i++) {
             Str255 lt; short lw;
             PStr(lt, labels[i]);
             lw = StringWidth(lt);
@@ -3916,9 +3919,16 @@ static void SyncButtons(void)
          * when the radio is off would be inventing a dependency that does not exist. */
         HiliteControl(gRename,
                       (gSelRow >= 0 && gSelRow < gRowCount) ? 0 : 255);
-        HiliteControl(gButtons,
-                      (gSelRow >= 0 && gSelRow < gRowCount && gRow[gSelRow].codKnown
-                       && CodIsPad(gRow[gSelRow].cod)) ? 0 : 255);
+        {
+            Boolean known = (Boolean)(gSelRow >= 0 && gSelRow < gRowCount
+                                      && gRow[gSelRow].codKnown);
+            Boolean sound = (Boolean)(known && BT_CodIsAudio(gRow[gSelRow].cod));
+            if (sound != gButtonsIsSound) {
+                gButtonsIsSound = sound;
+                SetControlTitle(gButtons, sound ? "\pSound Test\311" : "\pButtons\311");
+            }
+            HiliteControl(gButtons, (sound || (known && CodIsPad(gRow[gSelRow].cod))) ? 0 : 255);
+        }
     }
     /* ★★★★ PAIR IS LIVE NOW, for any selected row. Unlike Delete it is deliberately
      * NOT limited to already-paired rows: pairing an unpaired responder is the whole
@@ -6248,13 +6258,13 @@ static void PadAlert(const char *msg, const char *expl)
     (void)StandardAlert(kAlertNoteAlert, a, b, NULL, &hit);
 }
 
-/* Where the driver keeps what it shares about gamepads; NULL from a driver without it,
- * which answers an unknown command with a small number. */
-static BTPadShare *PadShare(void)
+/* The address of something the driver shares, or NULL: a driver without it answers an unknown
+ * command with a small number. */
+static void *DriverShare(unsigned long cmd, unsigned long magic, unsigned long version)
 {
-    BTPadShare   *sh;
+    unsigned long *sh;
     unsigned long till = TickCount() + 60, got;
-    if (gBlock == NULL || MailboxSend(kCmdPadShare, 0, 0) != noErr) return NULL;
+    if (gBlock == NULL || MailboxSend(cmd, 0, 0) != noErr) return NULL;
     while (!MailboxCaughtUp()) {
         unsigned long now;
         if (TickCount() > till) return NULL;
@@ -6262,13 +6272,39 @@ static BTPadShare *PadShare(void)
     }
     got = gBlock[kWCmdResult];
     if (got < 0x10000UL || (got & 3) != 0) return NULL;
-    sh = (BTPadShare *)got;
-    return (sh->magic == BT_PADSHARE_MAGIC && sh->version == BT_PADSHARE_VERS) ? sh : NULL;
+    sh = (unsigned long *)got;
+    return (sh[0] == magic && sh[1] == version) ? sh : NULL;
+}
+
+static void SendCommand(unsigned long cmd, unsigned long a0, unsigned long a1)
+{
+    (void)MailboxSend(cmd, a0, a1);
+}
+
+static void TestSound(const DispRow *d)
+{
+    BTAudioShare *sh = (BTAudioShare *)DriverShare(kCmdAudioShare, BT_AVSHARE_MAGIC,
+                                                   BT_AVSHARE_VERS);
+    unsigned long hi = d->addrHi, lo = d->addrLo;
+    char          name[64];
+
+    if (sh == NULL) {
+        PadAlert("The Bluetooth driver cannot play sound.",
+                 "Install the USB Bluetooth Support extension that came with this control "
+                 "panel, then restart.");
+        return;
+    }
+    strncpy(name, RowNameOf(d), sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
+    if (!AudioWindowRun(sh, hi, lo, name, SendCommand))
+        PadAlert("The sound test log could not be saved.",
+                 "Check that the startup disk is not full or locked.");
 }
 
 static void EditPadButtons(const DispRow *d)
 {
-    BTPadShare   *sh = PadShare();
+    BTPadShare   *sh = (BTPadShare *)DriverShare(kCmdPadShare, BT_PADSHARE_MAGIC,
+                                                 BT_PADSHARE_VERS);
     unsigned long hi = d->addrHi, lo = d->addrLo;      /* the list may rebuild meanwhile */
     char          name[64];
     short         i;
@@ -7184,7 +7220,10 @@ int main(void)
                             }
                         }
                         else if (c == gButtons && gSelRow >= 0 && gSelRow < gRowCount)
-                            EditPadButtons(&gRow[gSelRow]);
+                        {
+                            if (BT_CodIsAudio(gRow[gSelRow].cod)) TestSound(&gRow[gSelRow]);
+                            else EditPadButtons(&gRow[gSelRow]);
+                        }
                         else if (c == gConfigure && gSelRow >= 0 && gSelRow < gRowCount) {
                             Str255 msg, expl;
                             AlertStdAlertParamRec p;
@@ -7214,6 +7253,12 @@ int main(void)
                             PStr(expl, "Click OK, then type 0000 followed by Return on "
                                        "the device. It has only a few seconds, so have "
                                        "it awake first. It should start working within a second or two of the pairing finishing.");
+                            if (BT_CodIsAudio(gRow[gSelRow].cod)) {
+                                PStr(msg, "Pair with this sound device?");
+                                PStr(expl, "Put it in pairing mode, then click OK. There is nothing "
+                                           "to type: its passkey must be 0000, as it is on "
+                                           "nearly all headphones and speakers.");
+                            }
                             p.movable       = false;
                             p.helpButton    = false;
                             p.filterProc    = NULL;

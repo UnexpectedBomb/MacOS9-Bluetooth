@@ -48,6 +48,8 @@
 #include "bt_bootreport.h"
 #include "bt_hidident.h"
 #include "bt_padshare.h"
+#include "bt_avshare.h"
+#include "bt_a2dp.h"
 #include "bt_inject.h"   /* M5 step 2c: key -> Mac OS event */
 #include "bt_keyfile.h"  /* v14.2: BT_BatteryNote -- plain stores, safe from here */
 
@@ -1200,6 +1202,15 @@ void BT_LinkCmdPump(void)
         if (rc == 0) { gAutoAuthTried++; gAutoAuthHandle = gLinkCmdHandle; }
         gAutoAuthRc = 0x100UL | rc;
         break;
+    case kLinkCmdBigPackets:
+        /* DM1..DH5 allowed; the EDR bits, which mean "not", left clear. */
+        rc = (unsigned long)(hci_send_cmd(&hci_change_connection_packet_type,
+                 (hci_con_handle_t)gLinkCmdHandle, 0xCC18) & 0xFF);
+        break;
+    case kLinkCmdNoSniff:
+        rc = (unsigned long)(hci_send_cmd(&hci_write_link_policy_settings,
+                 (hci_con_handle_t)gLinkCmdHandle, 0) & 0xFF);
+        break;
     default:
         rc = 0;                  /* unknown id: drop it rather than spin */
         break;
@@ -1496,8 +1507,10 @@ static void start_sdp_query_on_best_responder(void)
         }
     }
     if (chosen < 0) {
-        if (gRespCount == 0) return;        /* nothing answered; counters say so */
-        chosen = 0;
+        /* Not a sound device: browsing connects to it, and would pair it unasked. */
+        for (i = 0; i < gRespCount && chosen < 0; i++)
+            if (!BT_CodIsAudio(gRespCoD[i])) chosen = i;
+        if (chosen < 0) return;             /* nothing answered; counters say so */
         why = BT_PICK_FALLBACK;
     }
 
@@ -2011,6 +2024,10 @@ static void BT_HidOutConnectNow(void)
     if (gHidOutTimerArmed) {
         btstack_run_loop_remove_timer(&gHidOutTimer);
         gHidOutTimerArmed = 0;
+    }
+    if (BT_CodIsAudio(CodForAddr(gJustBondedAddr))) {
+        BT_AvAfterPairing(gJustBondedAddr);
+        return;
     }
     if (HidDevSlotForAddr(gJustBondedAddr) >= 0) {   /* it has its channel: nothing to do */
         gHidOutSkipped++;
@@ -2768,7 +2785,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
              * to anyone who has not deliberately created it. */
             {
                 int drivable = (rmaj == BT_PICK_PERIPHERAL && (rcod & 0xC0UL) != 0)
-                             || CodIsPad(rcod);
+                             || CodIsPad(rcod) || BT_CodIsAudio(rcod);
                 if (!drivable && !gShowAllDevices) {
                     gInqFiltered++;
                     BT_StackPoll((unsigned long)hci_get_state());
@@ -3371,6 +3388,9 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
                 }
                 /* ⭐ Not refused, link is up: this is the one moment we can ask. */
                 if (st == 0) BT_RequestNameIfUnknown(gConnPeerHi, gConnPeerLo);
+                /* Headphones switched on call us, and some then wait for the sound channel.
+                 * gArmed: being paired; that ends in BT_AvAfterPairing. */
+                if (st == 0 && !gArmed && BT_CodIsAudio(CodForAddr(who))) BT_AvLinkUp(who);
 
                 /* ★★★★★ v9.3: STRETCH THE SUPERVISION TIMEOUT PAST THE LMP TIMEOUT,
                  * because the shorter one has been hiding the verdict all along.
@@ -4978,6 +4998,7 @@ void BT_StackStart(void)
                                kHidLevel0 ? LEVEL_0 : LEVEL_2);
     }
     gL2Init = 3;
+    BT_AvInit();            /* after the security level is set: its service takes it */
 
     gHciEventCallback.callback = &hci_event_handler;
     hci_add_event_handler(&gHciEventCallback);

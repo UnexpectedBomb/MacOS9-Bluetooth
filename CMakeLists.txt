@@ -26,6 +26,12 @@ endforeach()
 list(LENGTH BTSTACK_SOURCES BTSTACK_COUNT)
 message(STATUS "BTstack: ${BTSTACK_COUNT} source files from vendor/btstack-files.txt")
 
+# BTstack's SBC encoder. -fwrapv: it relies on integers wrapping. -O2: it runs at interrupt
+# level 344 times a second.
+file(GLOB SBC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/vendor/btstack/3rd-party/bluedroid/encoder/srce/*.c)
+set_source_files_properties(${SBC_SOURCES} src/bt_avstream.c PROPERTIES
+    COMPILE_FLAGS "-O2 -fwrapv -I${CMAKE_CURRENT_SOURCE_DIR}/vendor/btstack/3rd-party/bluedroid/encoder/include")
+
 add_library(OS9BTProbe SHARED
     src/bt_probe.c
     src/bt_hci_m1.c              # M1's parser: compiled, no longer started
@@ -38,6 +44,10 @@ add_library(OS9BTProbe SHARED
     src/bt_hidident.c
     # Also dependency-free and host-tested: gamepad report descriptors.
     src/bt_padmap.c
+    # Sound: bt_avstream.c is host-tested, bt_a2dp.c is its BTstack side.
+    src/bt_avstream.c
+    src/bt_a2dp.c
+    ${SBC_SOURCES}
     # M5 step 2c: the Toolbox half of injection. ⚠ NOT host-testable, deliberately
     # thin -- everything provable off-target lives in bt_bootreport.c instead.
     src/bt_inject.c

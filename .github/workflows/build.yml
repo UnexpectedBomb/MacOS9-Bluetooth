@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [ibook-g4]
+    branches: [ibook-g4, audio]
   workflow_dispatch:
 
 permissions:

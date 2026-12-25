@@ -58,3 +58,12 @@ src/classic/hid_host.c
 # src/classic/rfcomm.c      serial profile, not HID
 # platform/embedded/*       its run loop sleeps and expects a task-level while
 #                           loop; we supply our own. See docs/M2-DESIGN.md
+
+# ---- A2DP source: sound to headphones and speakers ------------------------
+src/classic/a2dp.c
+src/classic/a2dp_source.c
+src/classic/avdtp.c
+src/classic/avdtp_acceptor.c
+src/classic/avdtp_initiator.c
+src/classic/avdtp_source.c
+src/classic/avdtp_util.c
