@@ -42,17 +42,19 @@ jobs:
             -e INTERFACESFILE=/tmp/mpw/MPW-GM.img.bin \
             "$RETRO68_IMAGE" bash -euxc '
               tc=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
-              cmake -S . -B /tmp/build -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/build -j"$(nproc)"
+              # Four separate projects, built side by side; the first failure fails the job.
+              one() {
+                cmake -S "$1" -B "/tmp/$2" -DCMAKE_TOOLCHAIN_FILE="$tc"
+                cmake --build "/tmp/$2" -j2
+              }
+              one . build & p1=$!
+              one cpanel panel & p2=$!
+              one csm csm & p3=$!
+              one sbc-bench sbc & p4=$!
+              wait $p1; wait $p2; wait $p3; wait $p4
               cp /tmp/build/USBBluetoothSupport-v[0-9]*[0-9].bin out/USB-Bluetooth-Support.bin
-              cmake -S cpanel -B /tmp/panel -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/panel -j"$(nproc)"
               cp /tmp/panel/Bluetooth.bin out/Bluetooth-Control-Panel.bin
-              cmake -S csm -B /tmp/csm -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/csm -j"$(nproc)"
               cp /tmp/csm/BluetoothStrip-v[0-9]*[0-9].bin out/Bluetooth-Control-Strip.bin
-              cmake -S sbc-bench -B /tmp/sbc -DCMAKE_TOOLCHAIN_FILE="$tc"
-              cmake --build /tmp/sbc -j"$(nproc)"
               cp /tmp/sbc/SBCSpeed.bin out/SBC-Speed.bin
               chmod a+r out/*.bin
             '

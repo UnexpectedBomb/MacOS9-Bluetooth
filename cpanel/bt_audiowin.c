@@ -163,7 +163,7 @@ static Boolean SaveLog(void)
 
 /* ---- the window ---- */
 
-static ControlHandle Button(short left, short right, ConstStr255Param title)
+static ControlHandle NewPush(short left, short right, ConstStr255Param title)
 {
     Rect r;
     SetRect(&r, left, kHigh - 30, right, kHigh - 10);
