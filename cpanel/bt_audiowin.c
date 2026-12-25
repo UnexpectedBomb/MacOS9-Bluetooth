@@ -9,6 +9,7 @@
 #include <Files.h>
 #include <Folders.h>
 #include <Fonts.h>
+#include <Gestalt.h>
 #include <Quickdraw.h>
 #include <Script.h>
 #include <ToolUtils.h>
@@ -17,6 +18,7 @@
 #include <string.h>
 
 #include "bt_audiowin.h"
+#include "../src/bt_sndlink.h"
 #include "bt_padwin.h"          /* PanelRedraw, PanelMenusModal */
 
 #define kWide    420
@@ -41,6 +43,7 @@ static const char *StateText(void)
         "Connected", "Starting", "Playing the test tune"
     };
     unsigned long s = gSh->state;
+    if (s == kAvPlaying && gSh->live) return "Playing the sound of this Mac";
     return s <= kAvPlaying ? kText[s] : "?";
 }
 
@@ -116,7 +119,7 @@ static const char *const kCodes[] = {
     "-", "asked", "connect", "control channel", "SBC it takes", "other codec", "format agreed",
     "sound channel", "payload/frames", "start", "started", "suspended", "stopped",
     "sound channel closed", "control channel closed", "rejected", "tune ended", "gave up",
-    "send refused", "cannot send this format"
+    "send refused", "cannot send this format", "Mac's sound", "no answer"
 };
 
 static OSErr Put(short ref, const char *s)
@@ -131,7 +134,7 @@ static Boolean SaveLog(void)
     short         v, ref, i;
     long          dir;
     unsigned long k, first;
-    char          s[160], t[kChars];
+    char          s[256], t[kChars];
     OSErr         e;
 
     if (FindFolder(kOnSystemDisk, kDesktopFolderType, kCreateFolder, &v, &dir) != noErr) return false;
@@ -150,6 +153,19 @@ static Boolean SaveLog(void)
                "made %lu, sent %lu\r\r", gSh->blocks, gSh->subbands, gSh->snr, gSh->payload,
             gSh->perPacket, gSh->made, gSh->sent);
     if (e == noErr) e = Put(ref, s);
+    /* the Bluetooth Sound extension's side */
+    {
+        long         g = 0;
+        BTSoundLink *k;
+        if (Gestalt((OSType)BT_SND_MAGIC, &g) != noErr || g == 0) strcpy(s, "sound output: none\r\r");
+        else {
+            k = (BTSoundLink *)g;
+            sprintf(s, "sound output: in use %lu, ready %lu, running %lu, loud %lu, ticks %lu, held %lu, "
+                       "lost %lu, late %lu ms, volume %08lX\r\r", k->inUse, k->ready, k->running,
+                    k->loud, k->ticks, BT_SndHeld(k), k->lost, k->worstLateMs, k->volume);
+        }
+        if (e == noErr) e = Put(ref, s);
+    }
     first = gSh->logCount > BT_AVLOG_SIZE ? gSh->logCount - BT_AVLOG_SIZE : 0;
     for (k = first; k < gSh->logCount && e == noErr; k++) {
         unsigned long at = k & (BT_AVLOG_SIZE - 1), c = gSh->log[at].code;
@@ -195,7 +211,7 @@ Boolean AudioWindowRun(const BTAudioShare *sh, unsigned long hi, unsigned long l
     DrawAll();
 
     while (go) {
-        Boolean now = (Boolean)(sh->state == kAvPlaying || sh->state == kAvStarting
+        Boolean now = (Boolean)((sh->state == kAvPlaying && !sh->live) || sh->state == kAvStarting
                                 || sh->state == kAvConnecting || sh->state == kAvWaiting);
         if (now != busy && play != NULL) {
             busy = now;

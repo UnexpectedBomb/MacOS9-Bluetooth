@@ -95,7 +95,8 @@ static int FrameBytes(const BTAvFormat *f)      /* A2DP 12.9 */
     return 4 + f->subbands * f->channels / 2 + (bits + 7) / 8;
 }
 
-int BT_AvStreamStart(BTAvStream *s, const BTAvFormat *f, int maxPayload, unsigned long nowMs)
+int BT_AvStreamStart(BTAvStream *s, const BTAvFormat *f, BTSoundLink *live, int maxPayload,
+                     unsigned long nowMs)
 {
     int bytes, n, freq;
 
@@ -111,17 +112,20 @@ int BT_AvStreamStart(BTAvStream *s, const BTAvFormat *f, int maxPayload, unsigne
         || (f->blocks != 4 && f->blocks != 8 && f->blocks != 12 && f->blocks != 16)) return 0;
     bytes = FrameBytes(f);
     if (bytes > BT_AV_MAXFRAME) return 0;
+    if (live != 0 && f->rate != BT_SND_RATE) return 0;
     n = (maxPayload - 1) / bytes;
     if (maxPayload <= bytes) return 0;
     if (n > 15) n = 15;                         /* the header has four bits for it */
 
     memset(s, 0, sizeof *s);
     s->fmt       = *f;
+    s->live      = live;
     s->perFrame  = (unsigned short)(f->blocks * f->subbands);
     s->perPacket = (unsigned short)n;
     s->lastMs    = nowMs;
     /* Two packets at once, so that the sink has something in hand. */
     s->due       = (unsigned long)n * 2 * s->perFrame * 1000UL;
+    s->lead      = (unsigned long)n * 2;
 
     memset(&gEnc, 0, sizeof gEnc);
     gEnc.s16SamplingFreq     = (SINT16)freq;
@@ -135,24 +139,47 @@ int BT_AvStreamStart(BTAvStream *s, const BTAvFormat *f, int maxPayload, unsigne
     return 1;
 }
 
+static void Encode(BTAvStream *s)
+{
+    unsigned long at = s->head & (BT_AV_RING - 1);
+    if (s->head - s->tail >= BT_AV_RING) { s->dropped++; return; }
+    gEnc.ps16PcmBuffer = gPcm;
+    gEnc.pu8Packet     = s->frame[at];
+    SBC_Encoder(&gEnc);
+    s->len[at] = gEnc.u16PacketLength;
+    s->head++;
+    s->made++;
+}
+
+/* A millisecond of work or so; at a tick every 10 ms it still catches up seven times as fast
+ * as the sound plays. */
+#define kMostAtOnce 24
+
 int BT_AvStreamTick(BTAvStream *s, unsigned long nowMs)
 {
     unsigned long ms = (nowMs - s->lastMs) & 0xFFFFFFFFUL, need = s->perFrame * 1000UL;
+
+    if (s->live != 0) {
+        int k;
+        for (k = 0; k < kMostAtOnce; k++) {
+            /* With the radio blocked the sound waits in the bigger ring. */
+            if (s->head - s->tail >= BT_AV_RING) break;
+            if (s->lead != 0) {
+                memset(gPcm, 0, sizeof gPcm);
+                s->lead--;
+            } else if (!BT_SndTake(s->live, gPcm, s->perFrame, s->fmt.channels)) break;
+            Encode(s);
+        }
+        return BT_AvStreamReady(s);
+    }
 
     s->lastMs = nowMs;
     if (ms > 200) ms = 200;                     /* after a long stall, no flood */
     s->due += ms * s->fmt.rate;
     while (!s->ended && s->due >= need) {
-        unsigned long at = s->head & (BT_AV_RING - 1);
         s->due -= need;
         if (!BT_AvTune(s, gPcm, s->perFrame)) { s->ended = 1; break; }
-        if (s->head - s->tail >= BT_AV_RING) { s->dropped++; continue; }
-        gEnc.ps16PcmBuffer = gPcm;
-        gEnc.pu8Packet     = s->frame[at];
-        SBC_Encoder(&gEnc);
-        s->len[at] = gEnc.u16PacketLength;
-        s->head++;
-        s->made++;
+        Encode(s);
     }
     return BT_AvStreamReady(s);
 }

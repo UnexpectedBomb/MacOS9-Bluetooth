@@ -41,7 +41,7 @@ static void stream(const BTAvFormat *f, int payload, int step, char *name)
     unsigned long now = 0xFFFFFF00UL, t0 = now, stamp, next = 0, frames = 0;
     unsigned char out[1100];
     int len, first = -1;
-    if (!BT_AvStreamStart(&s, f, payload, now)) { ok(0, name); return; }
+    if (!BT_AvStreamStart(&s, f, NULL, payload, now)) { ok(0, name); return; }
     while (!BT_AvStreamDone(&s)) {
         now = (now + (unsigned long)step) & 0xFFFFFFFFUL;
         if (BT_AvStreamTick(&s, now))
@@ -62,6 +62,60 @@ static void stream(const BTAvFormat *f, int payload, int step, char *name)
     /* real time: 24.6 s of sound takes 24.6 s, less the packets sent ahead */
     now = (now - t0) & 0xFFFFFFFFUL;
     ok(now > 24200 && now < 24700 && s.dropped == 0 && frames == s.made, name);
+}
+
+/* What the component does every 5 ms, a ramp in place of music. */
+static BTSoundLink lk;
+static short ramp;
+static void feed(unsigned long n)
+{
+    while (n) {
+        unsigned long room, i;
+        short *p = BT_SndRoom(&lk, &room);
+        if (room == 0) { lk.lost += n; return; }
+        if (room > n) room = n;
+        for (i = 0; i < room; i++) { p[2 * i] = ramp; p[2 * i + 1] = (short)-ramp; ramp++; }
+        lk.head += room;
+        n -= room;
+    }
+}
+
+static void live(const BTAvFormat *f, unsigned long start)
+{
+    unsigned long now, stamp, owed = 0, given = 0, most = 0;
+    unsigned char out[1100];
+    memset(&lk, 0, sizeof lk);
+    lk.head = lk.tail = start;                          /* the counts wrap */
+    ok(BT_AvStreamStart(&s, f, &lk, 660, 0), "live starts");
+    for (now = 0; now < 20000; now += 5) {
+        int stalled = now >= 8000 && now < 8300;        /* the radio stops for 300 ms */
+        owed += 5 * 44100; feed(owed / 1000); given += owed / 1000; owed %= 1000;
+        if (now % 10 == 0 && BT_AvStreamTick(&s, now) && !stalled)
+            while (BT_AvStreamPacket(&s, out, 660, &stamp)) {}
+        if (now > 9000 && BT_SndHeld(&lk) > most) most = BT_SndHeld(&lk);
+    }
+    ok(lk.lost == 0 && s.dropped == 0, "a 300 ms stall loses nothing");
+    ok(most < 1000, "and is made up for");
+    ok(s.sent * s.perFrame + BT_SndHeld(&lk) + 2000 > given, "it was all sent");
+    ok(!BT_AvStreamDone(&s), "live never ends by itself");
+}
+
+static void take(void)
+{
+    short p[256];
+    int i, good = 1;
+    memset(&lk, 0, sizeof lk);
+    lk.head = lk.tail = 0xFFFFFFF0UL;
+    ramp = 100;
+    ok(!BT_SndTake(&lk, p, 1, 2), "an empty ring gives nothing");
+    feed(128);
+    ok(BT_SndTake(&lk, p, 128, 2) && BT_SndHeld(&lk) == 0, "take over the wrap");
+    for (i = 0; i < 128; i++) if (p[2 * i] != 100 + i || p[2 * i + 1] != -100 - i) good = 0;
+    ok(good, "in order");
+    feed(128);
+    ok(BT_SndTake(&lk, p, 128, 1) && p[5] == 0, "mixed down to one channel");
+    feed(BT_SND_RING + 5);
+    ok(BT_SndHeld(&lk) == BT_SND_RING && lk.lost == 5, "a full ring");
 }
 
 int main(void)
@@ -87,16 +141,23 @@ int main(void)
 
     /* the usual headphones: 44.1 kHz joint stereo, 5 frames of 119 bytes in a 672-byte MTU */
     f.rate = 44100; f.mode = 3; f.channels = 2; f.blocks = 16; f.subbands = 8; f.snr = 0; f.bitpool = 53;
-    ok(BT_AvStreamStart(&s, &f, 660, 0) && s.perPacket == 5, "five frames fit");
+    ok(BT_AvStreamStart(&s, &f, NULL, 660, 0) && s.perPacket == 5, "five frames fit");
     ok(BT_AvStreamTick(&s, 0) && BT_AvStreamPacket(&s, out, 660, &stamp) == 1 + 5 * 119, "its size");
     /* a radio that takes nothing for a while loses sound, not memory */
     for (r = 0; r < 100; r++) BT_AvStreamTick(&s, (unsigned long)r * 10);
     ok(s.head - s.tail == BT_AV_RING && s.dropped > 0, "a full ring drops");
-    ok(!BT_AvStreamStart(&s, &f, 100, 0), "a frame that cannot fit");
+    ok(!BT_AvStreamStart(&s, &f, NULL, 100, 0), "a frame that cannot fit");
     f.bitpool = 250;
-    ok(!BT_AvStreamStart(&s, &f, 660, 0), "a frame too large");
+    ok(!BT_AvStreamStart(&s, &f, NULL, 660, 0), "a frame too large");
     f.bitpool = 53; f.rate = 22050;
-    ok(!BT_AvStreamStart(&s, &f, 660, 0), "an unknown rate");
+    ok(!BT_AvStreamStart(&s, &f, NULL, 660, 0), "an unknown rate");
+    f.rate = 44100;
+    take();
+    live(&f, 0); live(&f, 0xFFFF0000UL);
+    f.mode = 0; f.channels = 1; f.bitpool = 31;
+    live(&f, 123);
+    f.rate = 48000;
+    ok(!BT_AvStreamStart(&s, &f, &lk, 660, 0), "live is 44.1 kHz only");
     if (!bad) printf("all avstream tests passed (%d formats)\n", n);
     return bad != 0;
 }

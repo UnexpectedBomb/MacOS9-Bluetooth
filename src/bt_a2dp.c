@@ -1,11 +1,12 @@
 /*
  * bt_a2dp.c -- sending sound to A2DP headphones and speakers: the BTstack side. The sound
- * itself is bt_avstream.c's.
+ * itself is bt_avstream.c's: a test tune, or what Mac OS
+ * plays, which the Bluetooth Sound component leaves in the ring of bt_sndlink.h.
  *
  * Any sink: BTstack asks the device what it takes and settles on SBC, which every A2DP
  * device must accept, preferring 44.1 kHz joint stereo at the highest bitpool both allow.
  *
- * Everything here runs at secondary interrupt level.
+ * Everything here runs at secondary interrupt level, except BT_AvLinkSound.
  */
 #include <string.h>
 #include "btstack_config.h"
@@ -21,6 +22,8 @@
 #include "bt_a2dp.h"
 #include "bt_avshare.h"
 #include "bt_avstream.h"
+#define BT_SNDLINK_MAC
+#include "bt_sndlink.h"
 
 /* Pairing ends with BTstack dropping the link, and a device that calls us needs a moment to
  * open its own channel first. */
@@ -34,8 +37,8 @@ static BTAvStream    gStream;
 static BTAvFormat    gFmt;
 static unsigned char gConfig[4];
 static unsigned char gOut[HCI_ACL_PAYLOAD_SIZE];
-/* 44.1 and 48 kHz; mono, stereo, joint stereo; every block, subband and allocation choice. */
-static const unsigned char kCaps[4] = { 0x3B, 0xFF, 2, 53 };
+/* 44.1 kHz, which every sink takes and the Mac's sound comes in; mono, stereo, joint stereo; every block, subband and allocation choice. */
+static const unsigned char kCaps[4] = { 0x2B, 0xFF, 2, 53 };
 
 static btstack_timer_source_t gTimer;
 static int           gTimerOn, gTries;
@@ -44,6 +47,17 @@ static uint16_t      gCid;                  /* 0 = no control channel */
 static uint8_t       gSeid;
 static int           gOpen, gWantTune, gAsked, gStreaming;
 static unsigned long gAskedMs, gLastSentMs;
+
+/* The Mac's sound. The stream runs while something plays and pauses after kQuietMs without,
+ * so that the radio and the headphones' battery rest. */
+#define kQuietMs      5000UL
+#define kNoAnswerMs   3000UL                /* start or pause: the device said nothing */
+#define kLiveRetryMs  2000UL
+#define kMostHeld     4096UL                /* frames */
+static BTSoundLink  *gLink;
+static int           gWantLive, gLive;      /* asked for; playing */
+static unsigned long gLoud, gLoudMs;
+static unsigned long gStartMs, gPauseMs, gHoldMs;   /* when asked; 0 = not waiting */
 
 static void Log(unsigned long code, unsigned long value)
 {
@@ -55,7 +69,7 @@ static void Log(unsigned long code, unsigned long value)
 }
 
 void *BT_AvShareGet(void) { return &gSh; }
-int   BT_AvPlaying(void)  { return gSh.state == kAvPlaying; }
+int   BT_AvPlaying(void)  { return gSh.state == kAvStarting || gSh.state == kAvPlaying; }
 
 static void SetDevice(const unsigned char *a)
 {
@@ -127,14 +141,28 @@ void BT_AvLinkUp(const unsigned char *a)
 
 /* ---- playing ---- */
 
-static void StartTune(void)
+/* 0 means "not waiting" in the words that hold a time. */
+static unsigned long Stamp(void)
+{
+    unsigned long t = hal_time_ms();
+    return t != 0 ? t : 1;
+}
+
+static void Pause(void)
+{
+    if (!gOpen) return;
+    gPauseMs = Stamp();
+    (void)a2dp_source_pause_stream(gCid, gSeid);
+}
+
+static void StartStream(void)
 {
     uint8_t rc;
     if (gStreaming || gSh.state == kAvStarting) return;
     rc = a2dp_source_start_stream(gCid, gSeid);
     Log(kAvLogStart, 0x100UL | rc);
-    if (rc == ERROR_CODE_SUCCESS) gSh.state = kAvStarting;
-    else gWantTune = 0;
+    if (rc == ERROR_CODE_SUCCESS) { gSh.state = kAvStarting; gStartMs = Stamp(); }
+    else { gWantTune = gWantLive = 0; gHoldMs = Stamp(); }
 }
 
 static void Begin(void)
@@ -143,11 +171,14 @@ static void Begin(void)
     int max = a2dp_max_media_payload_size(gCid, gSeid), own = (int)l2cap_max_mtu() - 12;
     if (max > own) max = own;
     if (max > (int)sizeof gOut) max = (int)sizeof gOut;
-    if (max < 0 || !BT_AvStreamStart(&gStream, &gFmt, max, hal_time_ms())) {
+    gStartMs = 0;
+    gLive    = !gWantTune && gLink != NULL;         /* the tune goes first */
+    if (max < 0 || !BT_AvStreamStart(&gStream, &gFmt, gLive ? gLink : NULL, max, hal_time_ms())) {
         Log(kAvLogNotStarted, (unsigned long)max);
-        gWantTune = 0;
+        gWantTune = gWantLive = gLive = 0;
+        gHoldMs   = Stamp();
         gSh.state = kAvOpen;
-        (void)a2dp_source_pause_stream(gCid, gSeid);
+        Pause();
         return;
     }
     gSh.payload   = (unsigned long)max;
@@ -155,16 +186,33 @@ static void Begin(void)
     gSh.packets = gSh.sendErrs = gSh.worstGapMs = gSh.worstWaitMs = gSh.worstEncodeUs = 0;
     gAsked = 0;
     gLastSentMs = 0;
+    gSh.live = (unsigned long)gLive;
+    if (gLive) {
+        /* What waited for the stream to start plays late for as long as it runs: keep it
+         * under a tenth of a second. */
+        if (BT_SndHeld(gLink) > kMostHeld) gLink->tail = gLink->head - kMostHeld;
+        gLink->running = 1;
+        gLoudMs = hal_time_ms();
+        Log(kAvLogLive, 1);
+    }
     Log(kAvLogMtu, (gSh.payload << 16) | gSh.perPacket);
     gSh.state = kAvPlaying;
 }
 
 static void Finish(void)
 {
-    Log(kAvLogTuneEnd, gStream.sent);
-    gWantTune = 0;
+    if (gLive) {
+        gLink->running = 0;
+        gWantLive = 0;
+        Log(kAvLogLive, 0);
+    } else {
+        Log(kAvLogTuneEnd, gStream.sent);
+        gWantTune = 0;
+    }
+    gLive = 0;
+    gSh.live = 0;
     gSh.state = gOpen ? kAvOpen : kAvIdle;
-    if (gOpen) (void)a2dp_source_pause_stream(gCid, gSeid);
+    Pause();
 }
 
 static void AskToSend(void)
@@ -175,10 +223,59 @@ static void AskToSend(void)
     a2dp_source_stream_endpoint_request_can_send_now(gCid, gSeid);
 }
 
+/* What Mac OS plays starts the stream, and its silence pauses it. */
+static void WatchSound(void)
+{
+    unsigned long now = hal_time_ms(), loud = gLink->loud;
+    int sound = loud != gLoud;
+
+    gLoud = loud;
+    if (sound) gLoudMs = now;
+
+    if (gHoldMs  != 0 && now - gHoldMs  > kLiveRetryMs) gHoldMs = 0;
+    if (gPauseMs != 0 && now - gPauseMs > kNoAnswerMs) { Log(kAvLogNoAnswer, gSh.state); gPauseMs = 0; }
+    if (gSh.state == kAvStarting && now - gStartMs > kNoAnswerMs) {
+        Log(kAvLogNoAnswer, gSh.state);
+        gSh.state = kAvOpen;
+        gWantTune = gWantLive = 0;
+        gHoldMs   = Stamp();
+    }
+
+    if (gWantTune && gStreaming && gPauseMs == 0 && gSh.state == kAvOpen) Begin();
+
+    /* While the tune has the headphones, and while they are away, the sound goes nowhere. */
+    if (!gOpen || gWantTune) {
+        gLink->ready = 0;
+        gLink->tail  = gLink->head;
+        return;
+    }
+    gLink->ready = 1;
+
+    if (gLive) {
+        if (gSh.state == kAvPlaying && now - gLoudMs > kQuietMs) Finish();
+    } else if (gSh.state == kAvOpen && sound && gHoldMs == 0) gWantLive = 1;
+
+    if (gWantLive && !gLive && gSh.state == kAvOpen && gPauseMs == 0) {
+        if (gStreaming) Begin();        /* it never stopped, or started by itself */
+        else StartStream();
+    }
+}
+
+void BT_AvGone(void)
+{
+    if (gLink != NULL) gLink->ready = gLink->running = 0;
+}
+
+void BT_AvLinkSound(void)
+{
+    if (gLink == NULL) gLink = BT_SoundLinkGet();
+}
+
 void BT_AvTick(void)
 {
     unsigned long t0;
     int ready;
+    if (gLink != NULL) WatchSound();
     if (gSh.state != kAvPlaying) return;
     t0 = BT_AvMicros();
     ready = BT_AvStreamTick(&gStream, hal_time_ms());
@@ -225,8 +322,13 @@ unsigned long BT_AvTest(unsigned long hi, unsigned long lo)
     }
     if (gOpen && memcmp(a, gAddr, sizeof a) != 0) return 1;     /* another one is in use */
     Log(kAvLogAsked, 1);
+    if (gLive) Finish();                /* the Mac's sound makes way */
     gWantTune = 1;
-    if (gOpen) { StartTune(); return 0; }
+    if (gOpen) {
+        if (gStreaming && gPauseMs == 0) { if (gSh.state == kAvOpen) Begin(); }
+        else StartStream();             /* if it is pausing, SUSPENDED starts it */
+        return 0;
+    }
     if (gSh.state >= kAvConnecting && memcmp(a, gAddr, sizeof a) == 0) return 0;
     if (gSh.state >= kAvConnecting) { gWantTune = 0; return 1; }
     SetDevice(a);
@@ -240,7 +342,7 @@ unsigned long BT_AvStop(void)
 {
     Log(kAvLogAsked, 2);
     gWantTune = 0;
-    if (gSh.state == kAvPlaying) Finish();
+    if (gSh.state == kAvPlaying && !gLive) Finish();
     else if (gSh.state == kAvWaiting) { TimerOff(); gSh.state = kAvIdle; }
     /* sdp_client has no timeout: this is the way out of a device that went silent. */
     else if (gSh.state == kAvConnecting && gCid != 0) {
@@ -257,7 +359,10 @@ unsigned long BT_AvStop(void)
 static void Closed(void)
 {
     gOpen = gStreaming = gAsked = 0;
-    gWantTune = 0;
+    gWantTune = gWantLive = gLive = 0;
+    gStartMs = gPauseMs = gHoldMs = 0;
+    gSh.live = 0;
+    if (gLink != NULL) gLink->ready = gLink->running = 0;
     if (gSh.state > kAvSignaling) gSh.state = kAvSignaling;
 }
 
@@ -331,14 +436,15 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
         gOpen = 1;
         gTries = 0;
         gSh.state = kAvOpen;
-        if (gWantTune) StartTune();
+        if (gWantTune) StartStream();
         break;
     }
     case A2DP_SUBEVENT_STREAM_STARTED:
         Log(kAvLogStarted, 0);
         gStreaming = 1;
+        gPauseMs = 0;
         /* The device can start the stream itself; then there is nothing to play yet. */
-        if (gWantTune) Begin(); else gSh.state = kAvOpen;
+        if (gWantTune || gWantLive) Begin(); else gSh.state = kAvOpen;
         break;
     case A2DP_SUBEVENT_STREAMING_CAN_SEND_MEDIA_PACKET_NOW:
         CanSend();
@@ -346,8 +452,16 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
     case A2DP_SUBEVENT_STREAM_SUSPENDED:
         Log(kAvLogSuspended, 0);
         gStreaming = 0;
+        gPauseMs = 0;
+        if (gLive) {                    /* the device paused it: go on when it can */
+            gLive = 0;
+            gSh.live = 0;
+            gLink->running = 0;
+            gHoldMs = Stamp();
+        }
+        gWantLive = 0;
         gSh.state = kAvOpen;
-        if (gWantTune) StartTune();     /* asked for again while it was pausing */
+        if (gWantTune) StartStream();   /* asked for again while it was pausing */
         break;
     case A2DP_SUBEVENT_STREAM_STOPPED:
         Log(kAvLogStopped, 0);
@@ -367,7 +481,12 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
         break;
     case A2DP_SUBEVENT_COMMAND_REJECTED:
         Log(kAvLogRejected, a2dp_subevent_command_rejected_get_signal_identifier(p));
-        if (gSh.state == kAvStarting) { gSh.state = kAvOpen; gWantTune = 0; }
+        gPauseMs = 0;
+        if (gSh.state == kAvStarting) {
+            gSh.state = kAvOpen;
+            gWantTune = gWantLive = 0;
+            gHoldMs = Stamp();
+        }
         else if (!gOpen) Failed();
         break;
     default:

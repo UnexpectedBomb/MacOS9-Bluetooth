@@ -3146,6 +3146,7 @@ static void BT_StopPumpTimer(void)
      * in flight has finished, so the flag is what actually makes the handler a no-op.
      * Same ordering reason as gDeviceGone before the pipe aborts. */
     gTimerLive = 0;
+    BT_AvGone();
     if (gPumpTimer != NULL) {
         (void)CancelTimer(gPumpTimer, NULL);
         gPumpTimer = NULL;
@@ -5367,6 +5368,7 @@ static OSStatus ProbeInitialize(USBDeviceRef device, USBDeviceDescriptorPtr pDes
     BT_KeyFileLoad();
     BT_LoadShowAllFlag();
     BT_LoadPadProfiles();
+    BT_AvLinkSound();
     BT_LoadWakeFlag();       /* btwake1: sets gWakeAllowed and asks for the apply */
 
     /* ★★★★★★ v14.4: ASK FOR ONE TASK-LEVEL HOP, AND THIS IS WHY YOU HAD TO REBOOT TWICE
@@ -5499,6 +5501,7 @@ static OSStatus ProbeInitializeInterface(UInt32 interfaceNum,
      * level, and both of these need it. See the note there. */
     BT_DeferInit();
     BT_KeyFileLoad();
+    BT_AvLinkSound();
 
     InitPB(&gCfgPB, interfaceRef, ConfigStep);
     gCfgPB.usbRefcon = kConfigIface;     /* skip find/set-config/new-ref/set-iface */

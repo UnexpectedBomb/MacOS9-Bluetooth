@@ -1,10 +1,12 @@
 /*
- * bt_avstream.h -- sound for an A2DP sink: a test tune, the pace of a real-time source, SBC
+ * bt_avstream.h -- sound for an A2DP sink: a test tune or the Mac's own sound, the pace of a real-time source, SBC
  * encoding and packets. Plain C with no Toolbox and no BTstack, so tests/test_avstream.c
  * runs it on the build host. Integers only: it runs at secondary interrupt level.
  */
 #ifndef OS9BT_AVSTREAM_H
 #define OS9BT_AVSTREAM_H
+
+#include "bt_sndlink.h"
 
 #define BT_AV_MAXFRAME   128        /* bytes; bitpool 53 in joint stereo needs 119 */
 #define BT_AV_RING       128        /* frames, a power of two: 370 ms of the usual 128 samples */
@@ -22,6 +24,8 @@ typedef struct {
 
 typedef struct {
     BTAvFormat     fmt;
+    BTSoundLink   *live;                    /* the Mac's sound; NULL = the test tune */
+    unsigned long  lead;                    /* frames of silence to send first */
     unsigned short perFrame;                /* samples */
     unsigned short perPacket;               /* frames */
     unsigned long  due;                     /* samples * 1000 owed to the sink */
@@ -37,8 +41,10 @@ typedef struct {
     unsigned short len[BT_AV_RING];
 } BTAvStream;
 
-/* maxPayload: the most the sink takes after the RTP header. 0 if the format cannot be sent. */
-int BT_AvStreamStart(BTAvStream *s, const BTAvFormat *fmt, int maxPayload, unsigned long nowMs);
+/* live: play what the Bluetooth Sound component puts there, at its pace, until stopped.
+ * maxPayload: the most the sink takes after the RTP header. 0 if the format cannot be sent. */
+int BT_AvStreamStart(BTAvStream *s, const BTAvFormat *fmt, BTSoundLink *live, int maxPayload,
+                     unsigned long nowMs);
 /* Encodes what has come due. Returns BT_AvStreamReady: a full packet waits,
  * or the last one. */
 int BT_AvStreamTick(BTAvStream *s, unsigned long nowMs);

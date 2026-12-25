@@ -12,7 +12,7 @@
 #define kCmdAudioStop    14
 
 #define BT_AVSHARE_MAGIC 0x42544156UL   /* 'BTAV' */
-#define BT_AVSHARE_VERS  1UL
+#define BT_AVSHARE_VERS  2UL
 #define BT_AVLOG_SIZE    128            /* a power of two */
 
 /* state */
@@ -37,7 +37,9 @@ enum {
     kAvLogTuneEnd,          /* frames sent */
     kAvLogGiveUp,
     kAvLogSendErr,          /* BTstack's answer, first time only */
-    kAvLogNotStarted        /* the format cannot be sent */
+    kAvLogNotStarted,       /* the format cannot be sent */
+    kAvLogLive,             /* 1 the Mac's sound begins, 0 it paused */
+    kAvLogNoAnswer          /* the state it was in */
 };
 
 typedef struct {
@@ -51,6 +53,7 @@ typedef struct {
     volatile unsigned long worstGapMs;              /* between two packets */
     volatile unsigned long worstWaitMs;             /* from asking to send to being let */
     volatile unsigned long worstEncodeUs;
+    volatile unsigned long live;                    /* 1: playing the Mac's sound */
     volatile unsigned long logCount;                /* ever written */
     struct { unsigned long ms, code, value; } log[BT_AVLOG_SIZE];
 } BTAudioShare;
