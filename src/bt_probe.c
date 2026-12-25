@@ -41,7 +41,8 @@
 #include "bt_pump.h"          /* BT_Pump / BT_DeliverPacket -- the BTstack seam */
 #include "bt_btstack.h"       /* BT_StackInit / BT_StackState                   */
 #include "bt_defer.h"         /* the interrupt->task trampoline (TASK-level init) */
-#include "bt_keyfile.h"       /* link key persistence   (TASK level only)        */
+#include "bt_keyfile.h"
+#include "bt_padshare.h"       /* link key persistence   (TASK level only)        */
 #include "bt_inject.h"        /* M5: key injection; Init is TASK level only     */
 
 /* USB-IF Bluetooth HCI transport class triplet. */
@@ -2117,6 +2118,7 @@ enum {
      * 0 not. The panel has already created or deleted the Preferences marker the driver
      * reads at load; this applies the choice NOW, without a restart.
      * ⚠ Keep the NUMBER stable; the panel is a separately built binary. */
+    /* 11 is kCmdPadShare, in bt_padshare.h, which the panel includes too. */
     kCmdSetWake      = 10
 };
 
@@ -2918,6 +2920,10 @@ static void BT_ServiceMailbox(void)
          * is rejected 0x12. The device supplies the link; we stop refusing it. */
         BT_SetBlocked(0, 0, 0);
         gCB[kWCmdResult] = 0x100UL | 0UL;
+        break;
+
+    case kCmdPadShare:
+        gCB[kWCmdResult] = (unsigned long)BT_PadShareGet();
         break;
 
     case kCmdSetWake:
@@ -5337,6 +5343,7 @@ static OSStatus ProbeInitialize(USBDeviceRef device, USBDeviceDescriptorPtr pDes
     BT_AlertInit();
     BT_KeyFileLoad();
     BT_LoadShowAllFlag();
+    BT_LoadPadProfiles();
     BT_LoadWakeFlag();       /* btwake1: sets gWakeAllowed and asks for the apply */
 
     /* ★★★★★★ v14.4: ASK FOR ONE TASK-LEVEL HOP, AND THIS IS WHY YOU HAD TO REBOOT TWICE

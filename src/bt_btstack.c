@@ -47,7 +47,7 @@
  * point: the decoder can still be compiled and tested with the HOST compiler. */
 #include "bt_bootreport.h"
 #include "bt_hidident.h"
-#include "bt_padmap.h"
+#include "bt_padshare.h"
 #include "bt_inject.h"   /* M5 step 2c: key -> Mac OS event */
 #include "bt_keyfile.h"  /* v14.2: BT_BatteryNote -- plain stores, safe from here */
 
@@ -1775,6 +1775,8 @@ static unsigned long   gPadPtrMs[kHidDevSlots];  /* when it last moved the point
 static unsigned long   gPadSeenMs[kHidDevSlots]; /* when it last sent its controls */
 static unsigned char   gPadMoving[kHidDevSlots];
 static unsigned long   gPadBatMs[kHidDevSlots];  /* when to ask for its battery level */
+static BTPadShare      gPadShare = { BT_PADSHARE_MAGIC, BT_PADSHARE_VERS };
+static unsigned long   gPadBeat, gPadBeatMs;     /* the panel's window, as last seen */
 static unsigned char   gPadBatNo[kHidDevSlots];  /* times asked without a level back */
 static unsigned char   gMouseHeld;               /* the mouse's buttons, without the pads' */
 static btstack_timer_source_t gPadTimer;
@@ -1801,6 +1803,38 @@ static unsigned long CodForAddr(const bd_addr_t a)
     return 0;
 }
 
+BTPadShare *BT_PadShareGet(void) { return &gPadShare; }
+
+/* The address last: the panel takes a slot that has one as ready. */
+static void PadPublish(short sl)
+{
+    const unsigned char *a = gHidDev[sl].addr;
+    BT_PadStandard(&gPadMap[sl], &gPadShare.pad[sl].standard);
+    gPadShare.pad[sl].held  = 0;
+    gPadShare.pad[sl].has   = BT_PadHas(&gPadMap[sl]);
+    gPadShare.pad[sl].named = (unsigned long)BT_PadIsAndroid(&gPadMap[sl]);
+    gPadShare.pad[sl].lo = ((unsigned long)a[3] << 16) | ((unsigned long)a[4] << 8) | a[5];
+    gPadShare.pad[sl].hi = ((unsigned long)a[0] << 16) | ((unsigned long)a[1] << 8) | a[2];
+}
+
+static const BTPadConfig *PadConfig(short sl)
+{
+    short i;
+    for (i = 0; i < BT_PADSHARE_SETS; i++)
+        if ((gPadShare.set[i].hi | gPadShare.set[i].lo) != 0
+            && gPadShare.set[i].hi == gPadShare.pad[sl].hi
+            && gPadShare.set[i].lo == gPadShare.pad[sl].lo) return &gPadShare.set[i].cfg;
+    return &gPadShare.pad[sl].standard;
+}
+
+/* The panel's window is open. If the panel dies with it open, the pads come back. */
+static int PadQuiet(void)
+{
+    unsigned long now = (unsigned long)hal_time_ms(), beat = gPadShare.beat;
+    if (beat != gPadBeat) { gPadBeat = beat; gPadBeatMs = now; }
+    return beat != 0 && now - gPadBeatMs < 10000UL;
+}
+
 static void pad_sdp_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size)
 {
     short i;
@@ -1823,7 +1857,10 @@ static void pad_sdp_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t
             if (gHidDev[i].cid == 0 || !gHidDev[i].isPad || gPadMapOk[i]
                 || memcmp(gHidDev[i].addr, gPadAskAddr, sizeof(bd_addr_t)) != 0) continue;
             n = BT_PadFindDescriptor(gPadAttr, gPadAttrLen, &desc);
-            if (n != 0 && BT_PadMapParse(desc, n, &gPadMap[i])) gPadMapOk[i] = 1;
+            if (n != 0 && BT_PadMapParse(desc, n, &gPadMap[i])) {
+                gPadMapOk[i] = 1;
+                PadPublish(i);
+            }
         }
         break;
     default:
@@ -1879,6 +1916,7 @@ static void HidDevClaim(unsigned long cid, const bd_addr_t addr)
             gHidDev[i].isMouse    = 0;
             gHidDev[i].isPad      = CodIsPad(CodForAddr(addr)) ? 1UL : 0UL;
             gPadMapOk[i] = 0;
+            gPadShare.pad[i].hi = gPadShare.pad[i].lo = 0;
             gPadTries[i] = 0;
             BT_KeyStateInit(&gPadState[i]);
             memset(&gPadPtr[i], 0, sizeof(gPadPtr[i]));
@@ -2040,7 +2078,7 @@ static void PadMove(short sl)
     short dx, dy;
 
     if (gPadPtr[sl].x == 0 && gPadPtr[sl].y == 0) { gPadMoving[sl] = 0; return; }
-    BT_PadPointerMove(&gPadPtr[sl], gPadMoving[sl] ? now - gPadPtrMs[sl] : 10UL, &dx, &dy);
+    BT_PadPointerMove(&gPadPtr[sl], PadConfig(sl), gPadMoving[sl] ? now - gPadPtrMs[sl] : 10UL, &dx, &dy);
     gPadPtrMs[sl] = now;
     gPadMoving[sl] = 1;
     if (dx != 0 || dy != 0) BT_InjectMouse(dx, dy, PointerButtons(), 0);
@@ -2095,7 +2133,9 @@ static void PadBattery(short sl, unsigned long hs, const unsigned char *rp, unsi
 static void PadReport(short sl, const unsigned char *rep, unsigned short n)
 {
     BTHidReport r;
-    int pct;
+    const BTPadConfig *cfg;
+    unsigned long held;
+    int pct, quiet;
 
     gHidDev[sl].reports++;
     if (!gPadMapOk[sl]) {
@@ -2108,14 +2148,19 @@ static void PadReport(short sl, const unsigned char *rep, unsigned short n)
                       |  (unsigned long)(n > 3 ? rep[3] : 0);
         return;
     }
-    if (BT_PadDecode(&gPadMap[sl], rep, n, &r)) {
+    cfg = PadConfig(sl);
+    quiet = PadQuiet();
+    if (BT_PadHeld(&gPadMap[sl], rep, n, &held)) gPadShare.pad[sl].held = held;
+    if (BT_PadDecode(&gPadMap[sl], cfg, rep, n, &r)) {
+        if (quiet) memset(&r, 0, sizeof(r));
         unsigned short evs[BT_MAX_KEY_EVENTS];
         int k, ne = BT_KeyEvents(&gPadState[sl], &r, evs, BT_MAX_KEY_EVENTS);
         for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
     }
     {
         unsigned char was = gPadPtr[sl].buttons;
-        if (BT_PadPointerRead(&gPadMap[sl], rep, n, &gPadPtr[sl])) {
+        if (BT_PadPointerRead(&gPadMap[sl], cfg, rep, n, &gPadPtr[sl])) {
+            if (quiet) gPadPtr[sl].x = gPadPtr[sl].y = gPadPtr[sl].buttons = 0;
             gPadSeenMs[sl] = (unsigned long)hal_time_ms();
             if (gPadPtr[sl].buttons != was) BT_InjectMouse(0, 0, PointerButtons(), 0);
             PadMove(sl);
@@ -4442,6 +4487,10 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
                                   evs, BT_MAX_KEY_EVENTS);
                 for (k = 0; k < ne; k++) BT_InjectKeyEvent(evs[k]);
             }
+        }
+        {
+            short sl = HidDevSlotForCid(clCid);
+            if (sl >= 0) gPadShare.pad[sl].hi = gPadShare.pad[sl].lo = 0;
         }
         HidDevRelease(clCid);
         gBhClosed++;

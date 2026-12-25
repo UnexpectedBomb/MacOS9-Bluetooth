@@ -262,30 +262,78 @@ static int Read(const BTPadField *f, const unsigned char *p, unsigned short len,
     return 1;
 }
 
-int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len,
-                 BTHidReport *out)
+int BT_PadIsAndroid(const BTPadMap *map)
+{
+    return map->nButtons >= 15;
+}
+
+void BT_PadStandard(const BTPadMap *map, BTPadConfig *cfg)
 {
     /* Two orders are in common use. Android's, on pads that declare 15 or 16 buttons and
      * leave some unused; and the PC one, which PlayStation pads share. */
     static const unsigned char kAndroid[BT_PAD_BUTTONS] = {
         0x28, 0x2C, 0,    0xE2, 0xE0, 0,    0xE1, 0x2B,
-        0x1D, 0x1B, 0x29, 0x13, 0,    0,    0xE0, 0
+        0x1D, 0x1B, 0x29, 0x13, 0,    BT_PADACT_LEFT, BT_PADACT_RIGHT, 0
     };
     static const unsigned char kPC[BT_PAD_BUTTONS] = {
         0xE0, 0x2C, 0x28, 0xE2, 0xE1, 0x2B, 0x1D, 0x1B,
-        0x29, 0x13, 0,    0xE0, 0,    0,    0,    0
+        0x29, 0x13, BT_PADACT_LEFT, BT_PADACT_RIGHT, 0, 0, 0, 0
     };
-    const unsigned char *keys;
-    BTHidReport r;
-    long        v;
-    short       i, any = 0, up = 0, down = 0, left = 0, right = 0;
+    const unsigned char *from = BT_PadIsAndroid(map) ? kAndroid : kPC;
+    short i;
+    for (i = 0; i < BT_PAD_BUTTONS; i++) cfg->button[i] = from[i];
+    cfg->stick[0] = BT_PADDIR_ARROWS;
+    cfg->stick[1] = BT_PADDIR_POINTER;
+    cfg->dpad = BT_PADDIR_ARROWS;
+    cfg->speed = 1;
+}
 
-    if (map == 0 || p == 0 || out == 0) return 0;
-    keys = (map->nButtons >= 15) ? kAndroid : kPC;
+/* An axis as -256..256 around its centre. Returns 0 if absent or its limits make no sense. */
+static int Axis(const BTPadField *f, const unsigned char *p, unsigned short len, long *v)
+{
+    if (f->min < -65535L || f->max > 65535L || f->max <= f->min) return 0;
+    if (!Read(f, p, len, v) || *v < f->min || *v > f->max) return 0;
+    *v = ((*v - f->min) * 2 - (f->max - f->min)) * 256 / (f->max - f->min);
+    return 1;
+}
 
-    r.mods = 0; r.nKeys = 0; r.rollover = 0;
-    r.consumer = 0; r.consumerRaw = 0; r.hasConsumer = 0;
-    for (i = 0; i < BT_BOOT_MAX_KEYS; i++) r.keys[i] = 0;
+/* Stick 0 or 1 as -256..256 on each axis. *here is set if the report carries it, even when
+ * its place is not known yet and 0 is returned. */
+static int Stick(BTPadMap *map, short which, const unsigned char *p, unsigned short len,
+                 long v[2], short *here)
+{
+    long  w[2][2];
+    short i, have[2], rest[2];
+
+    v[0] = v[1] = 0;
+    if (which == 0) {
+        have[0] = (short)Axis(&map->x, p, len, &v[0]);
+        have[1] = (short)Axis(&map->y, p, len, &v[1]);
+        if (!have[0]) v[0] = 0;
+        if (!have[1]) v[1] = 0;
+        if (have[0] || have[1]) *here = 1;
+        return have[0] || have[1];
+    }
+    for (i = 0; i < 2; i++) {
+        have[i] = (short)(Axis(&map->second[i][0], p, len, &w[i][0])
+                          && Axis(&map->second[i][1], p, len, &w[i][1]));
+        if (have[i]) *here = 1;
+        rest[i] = (short)(have[i] && w[i][0] > -64 && w[i][0] < 64
+                          && w[i][1] > -64 && w[i][1] < 64);
+    }
+    if (map->stick < 0 && rest[0] != rest[1]) map->stick = (short)(rest[0] ? 0 : 1);
+    if (map->stick < 0 || !have[map->stick]) return 0;
+    v[0] = w[map->stick][0];
+    v[1] = w[map->stick][1];
+    return 1;
+}
+
+/* The d-pad, hat or four buttons, as -1..1 on each axis. */
+static int Dpad(const BTPadMap *map, const unsigned char *p, unsigned short len, short d[2])
+{
+    long  v;
+    int   any = 0;
+    short up = 0, down = 0, left = 0, right = 0;
 
     if (Read(&map->hat, p, len, &v)) {
         any = 1;
@@ -298,38 +346,76 @@ int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len
             left  = (short)(v >= 5);
         }
     }
-    /* A stick counts in the outer quarter at each end. */
-    if (Read(&map->x, p, len, &v)) {
-        long range = map->x.max - map->x.min;
-        any = 1;
-        if (4 * (v - map->x.min) < range) left = 1;
-        if (4 * (map->x.max - v) < range) right = 1;
-    }
-    if (Read(&map->y, p, len, &v)) {
-        long range = map->y.max - map->y.min;
-        any = 1;
-        if (4 * (v - map->y.min) < range) up = 1;
-        if (4 * (map->y.max - v) < range) down = 1;
-    }
     if (Read(&map->dpad[0], p, len, &v)) { any = 1; if (v) up = 1; }
     if (Read(&map->dpad[1], p, len, &v)) { any = 1; if (v) down = 1; }
     if (Read(&map->dpad[2], p, len, &v)) { any = 1; if (v) right = 1; }
     if (Read(&map->dpad[3], p, len, &v)) { any = 1; if (v) left = 1; }
+    d[0] = (short)(right - left);
+    d[1] = (short)(down - up);
+    return any;
+}
 
-    /* Directions first: a full key array then drops a button, never a direction.
-     * Opposite ones, d-pad against stick, cancel out. */
-    if (up && !down)    r.keys[r.nKeys++] = 0x52;
-    if (down && !up)    r.keys[r.nKeys++] = 0x51;
-    if (left && !right) r.keys[r.nKeys++] = 0x50;
-    if (right && !left) r.keys[r.nKeys++] = 0x4F;
+/* Adds a direction to the arrow keys or to W A S D. */
+static void Steer(unsigned char mode, short x, short y, short arrows[4], short wasd[4])
+{
+    short *to = (mode == BT_PADDIR_WASD) ? wasd : arrows;
+    if (mode == BT_PADDIR_NONE || mode >= BT_PADDIR_POINTER) return;
+    if (mode != BT_PADDIR_LEFTRIGHT) { if (y < 0) to[0] = 1; if (y > 0) to[1] = 1; }
+    if (mode != BT_PADDIR_UPDOWN)    { if (x < 0) to[2] = 1; if (x > 0) to[3] = 1; }
+}
+
+static void AddKey(BTHidReport *r, unsigned char k)
+{
+    short i;
+    for (i = 0; i < r->nKeys; i++) if (r->keys[i] == k) return;
+    if (r->nKeys < BT_BOOT_MAX_KEYS) r->keys[r->nKeys++] = k;
+}
+
+/* Opposite directions cancel out. */
+static void AddKeys(BTHidReport *r, const short on[4], const unsigned char key[4])
+{
+    if (on[0] && !on[1]) AddKey(r, key[0]);
+    if (on[1] && !on[0]) AddKey(r, key[1]);
+    if (on[2] && !on[3]) AddKey(r, key[2]);
+    if (on[3] && !on[2]) AddKey(r, key[3]);
+}
+
+/* A stick counts as a direction in the outer quarter at each end. */
+static short Outer(long v) { return (short)(v < -128 ? -1 : v > 128 ? 1 : 0); }
+
+int BT_PadDecode(BTPadMap *map, const BTPadConfig *cfg, const unsigned char *p,
+                 unsigned short len, BTHidReport *out)
+{
+    static const unsigned char kArrows[4] = { 0x52, 0x51, 0x50, 0x4F };
+    static const unsigned char kWASD[4]   = { 0x1A, 0x16, 0x04, 0x07 };
+    BTHidReport r;
+    long        v, st[2];
+    short       i, any = 0, d[2], arrows[4], wasd[4];
+
+    if (map == 0 || cfg == 0 || p == 0 || out == 0) return 0;
+
+    r.mods = 0; r.nKeys = 0; r.rollover = 0;
+    r.consumer = 0; r.consumerRaw = 0; r.hasConsumer = 0;
+    for (i = 0; i < BT_BOOT_MAX_KEYS; i++) r.keys[i] = 0;
+    for (i = 0; i < 4; i++) arrows[i] = wasd[i] = 0;
+
+    if (Dpad(map, p, len, d)) { any = 1; Steer(cfg->dpad, d[0], d[1], arrows, wasd); }
+    for (i = 0; i < 2; i++)
+        if (Stick(map, i, p, len, st, &any))
+            Steer(cfg->stick[i], Outer(st[0]), Outer(st[1]), arrows, wasd);
+
+    /* Directions first: a full key array then drops a button, never a direction. */
+    AddKeys(&r, arrows, kArrows);
+    AddKeys(&r, wasd, kWASD);
 
     for (i = 0; i < BT_PAD_BUTTONS; i++) {
-        unsigned char k = keys[i];
+        unsigned char k = cfg->button[i];
         if (!Read(&map->button[i], p, len, &v)) continue;
         any = 1;
-        if (v == 0 || k == 0) continue;
-        if (k >= 0xE0) r.mods |= (unsigned char)(1 << (k - 0xE0));
-        else if (r.nKeys < BT_BOOT_MAX_KEYS) r.keys[r.nKeys++] = k;
+        if (v == 0) continue;
+        if (k == BT_PADACT_RIGHT) r.mods |= BT_MOD_LCTRL;
+        else if (k >= 0xE0 && k <= 0xE7) r.mods |= (unsigned char)(1 << (k - 0xE0));
+        else if (k >= 0x04 && k < 0xE0) AddKey(&r, k);
     }
     if (!any) return 0;
     *out = r;
@@ -337,16 +423,6 @@ int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len
 }
 
 #define kDeadZone   40          /* of 256: a stick at rest is seldom exactly centred */
-#define kFullSpeed  1600L       /* mouse counts per second with the stick at its end */
-
-/* An axis as -256..256 around its centre. Returns 0 if absent or its limits make no sense. */
-static int Axis(const BTPadField *f, const unsigned char *p, unsigned short len, long *v)
-{
-    if (f->min < -65535L || f->max > 65535L || f->max <= f->min) return 0;
-    if (!Read(f, p, len, v) || *v < f->min || *v > f->max) return 0;
-    *v = ((*v - f->min) * 2 - (f->max - f->min)) * 256 / (f->max - f->min);
-    return 1;
-}
 
 /* Slow near the centre for aiming, full speed at the end. */
 static short Speed(long v)
@@ -358,54 +434,86 @@ static short Speed(long v)
     return (short)(v < 0 ? -m : m);
 }
 
-int BT_PadPointerRead(BTPadMap *map, const unsigned char *p, unsigned short len,
-                      BTPadPointer *s)
+int BT_PadPointerRead(BTPadMap *map, const BTPadConfig *cfg, const unsigned char *p,
+                      unsigned short len, BTPadPointer *s)
 {
-    static const unsigned char kAndroid[2] = { 13, 14 };    /* left, right stick pressed in */
-    static const unsigned char kPC[2]      = { 10, 11 };
-    const unsigned char *at;
+    long  v[2], b;
+    short i, any = 0, x = 0, y = 0;
     unsigned char held = 0;
-    long  v[2][2], b;
-    short i, have[2], rest[2], any = 0;
 
-    if (map == 0 || p == 0 || s == 0) return 0;
+    if (map == 0 || cfg == 0 || p == 0 || s == 0) return 0;
     for (i = 0; i < 2; i++) {
-        have[i] = (short)(Axis(&map->second[i][0], p, len, &v[i][0])
-                          && Axis(&map->second[i][1], p, len, &v[i][1]));
-        rest[i] = (short)(have[i] && v[i][0] > -64 && v[i][0] < 64
-                          && v[i][1] > -64 && v[i][1] < 64);
+        if (!Stick(map, i, p, len, v, &any) || cfg->stick[i] != BT_PADDIR_POINTER) continue;
+        /* Both sticks may move it: the faster one does. */
+        if (Speed(v[0]) * (long)Speed(v[0]) > x * (long)x) x = Speed(v[0]);
+        if (Speed(v[1]) * (long)Speed(v[1]) > y * (long)y) y = Speed(v[1]);
     }
-    if (map->stick < 0 && rest[0] != rest[1]) map->stick = (short)(rest[0] ? 0 : 1);
-    if (map->stick >= 0 && have[map->stick]) {
-        s->x = Speed(v[map->stick][0]);
-        s->y = Speed(v[map->stick][1]);
+    for (i = 0; i < BT_PAD_BUTTONS; i++) {
+        if (!Read(&map->button[i], p, len, &b)) continue;
         any = 1;
+        if (b == 0) continue;
+        if (cfg->button[i] == BT_PADACT_LEFT)  held |= 1;
+        if (cfg->button[i] == BT_PADACT_RIGHT) held |= 2;
     }
-    at = (map->nButtons >= 15) ? kAndroid : kPC;
-    for (i = 0, have[0] = 0; i < 2; i++) {
-        if (!Read(&map->button[at[i]], p, len, &b)) continue;
-        have[0] = 1;
-        if (b != 0) held |= (unsigned char)(1 << i);
-    }
-    if (have[0]) { s->buttons = held; any = 1; }
-    return any;
+    if (!any) return 0;
+    s->x = x;
+    s->y = y;
+    s->buttons = held;
+    return 1;
 }
 
-static short Step(long *carry, short speed, unsigned long ms)
+static short Step(long *carry, short speed, long full, unsigned long ms)
 {
     long n;
     if (speed == 0) { *carry = 0; return 0; }
-    *carry += (long)speed * kFullSpeed * (long)ms;
+    *carry += (long)speed * full * (long)ms;
     n = *carry / 256000L;
     *carry -= n * 256000L;
     return (short)n;
 }
 
-void BT_PadPointerMove(BTPadPointer *s, unsigned long ms, short *dx, short *dy)
+void BT_PadPointerMove(BTPadPointer *s, const BTPadConfig *cfg, unsigned long ms,
+                       short *dx, short *dy)
 {
+    /* Mouse counts per second with the stick at its end. */
+    static const long kFull[BT_PAD_SPEEDS] = { 800, 1600, 2800, 4500 };
+    long full = kFull[cfg->speed < BT_PAD_SPEEDS ? cfg->speed : 1];
     if (ms > 150) ms = 150;
-    *dx = Step(&s->carryX, s->x, ms);
-    *dy = Step(&s->carryY, s->y, ms);
+    *dx = Step(&s->carryX, s->x, full, ms);
+    *dy = Step(&s->carryY, s->y, full, ms);
+}
+
+int BT_PadHeld(BTPadMap *map, const unsigned char *p, unsigned short len, unsigned long *held)
+{
+    unsigned long h = 0;
+    long  v, st[2];
+    short i, any = 0, d[2];
+
+    if (map == 0 || p == 0 || held == 0) return 0;
+    if (Dpad(map, p, len, d)) { any = 1; if (d[0] || d[1]) h |= BT_PADHELD_DPAD; }
+    for (i = 0; i < 2; i++)
+        if (Stick(map, i, p, len, st, &any) && (Outer(st[0]) || Outer(st[1])))
+            h |= (i == 0) ? BT_PADHELD_STICK1 : BT_PADHELD_STICK2;
+    for (i = 0; i < BT_PAD_BUTTONS; i++)
+        if (Read(&map->button[i], p, len, &v)) { any = 1; if (v) h |= 1UL << i; }
+    if (!any) return 0;
+    *held = h;
+    return 1;
+}
+
+unsigned long BT_PadHas(const BTPadMap *map)
+{
+    unsigned long h = 0;
+    short i;
+    for (i = 0; i < BT_PAD_BUTTONS; i++)
+        if (map->button[i].bit != BT_PAD_NO_FIELD) h |= 1UL << i;
+    if (map->hat.bit != BT_PAD_NO_FIELD) h |= BT_PADHELD_DPAD;
+    for (i = 0; i < 4; i++) if (map->dpad[i].bit != BT_PAD_NO_FIELD) h |= BT_PADHELD_DPAD;
+    if (map->x.bit != BT_PAD_NO_FIELD || map->y.bit != BT_PAD_NO_FIELD) h |= BT_PADHELD_STICK1;
+    for (i = 0; i < 2; i++)
+        if (map->second[i][0].bit != BT_PAD_NO_FIELD && map->second[i][1].bit != BT_PAD_NO_FIELD)
+            h |= BT_PADHELD_STICK2;
+    return h;
 }
 
 int BT_PadBattery(const BTPadMap *map, const unsigned char *p, unsigned short len)

@@ -47,6 +47,8 @@
 #include <Memory.h>
 #include <string.h>
 
+#include "bt_padwin.h"
+
 /* ---- the driver's counter block, exactly as BTCheck finds it --------------- *
  * ⚠ These MUST agree with the kW* enum in src/bt_probe.c. That agreement has been
  * broken five times in this project's history, which is why the driver carries a
@@ -1038,6 +1040,7 @@ static void DrawComponentMsg(void);
 static WindowPtr     gWin;
 static ListHandle    gList;
 static ControlHandle gDelete, gDisconnect, gConfigure, gSetup, gOnRadio, gOffRadio;
+static ControlHandle gButtons;     /* opens bt_padwin.c's window, for a gamepad */
 static ControlHandle gRename;      /* v15.3: sits under Pair, needs a selection */
 /* v12.3: button width, measured from the widest label at build time. */
 static short gBtnW = 120;
@@ -3696,11 +3699,11 @@ static void MakeControls(void)
         /* ⚠ EVERY label that shares gBtnW belongs here. "Rename..." is narrower than
          * "Scan For Devices" so it changes nothing today -- but a label left out of
          * this list is one that silently overflows its button the day it is reworded. */
-        const char *labels[5] = { "Scan For Devices", "Delete\311", "Disconnect",
-                                  "Pair\311", "Rename\311" };
+        const char *labels[6] = { "Scan For Devices", "Delete\311", "Disconnect",
+                                  "Pair\311", "Rename\311", "Buttons\311" };
         TextFont(systemFont); TextSize(12);
         wNeed = 0;
-        for (i = 0; i < 5; i++) {
+        for (i = 0; i < 6; i++) {
             Str255 lt; short lw;
             PStr(lt, labels[i]);
             lw = StringWidth(lt);
@@ -3713,7 +3716,7 @@ static void MakeControls(void)
 
     SetRect(&r, kBtnL, 114, (short)(kBtnL + gBtnW), 134);
     PStr(t, "Delete\311");      gDelete = NewControl(gWin, &r, t, true, 0,0,1, pushButProc, 0);
-    SetRect(&r, kBtnL, 142, (short)(kBtnL + gBtnW), 162);
+    SetRect(&r, kBtnL, 138, (short)(kBtnL + gBtnW), 158);
     /* ⚠ NO ELLIPSIS, and that is from the reference implementation rather than taste.
      * The user's Tiger observations (docs/TIGER-UI-REFERENCE.md §2) record that Apple's
      * Disconnect acts IMMEDIATELY with no confirmation dialog. In Mac HI an ellipsis
@@ -3721,7 +3724,7 @@ static void MakeControls(void)
      * advertising a dialog that must not exist. Delete and Pair keep
      * theirs; both really do open something. */
     PStr(t, "Disconnect");      gDisconnect = NewControl(gWin, &r, t, true, 0,0,1, pushButProc, 0);
-    SetRect(&r, kBtnL, 170, (short)(kBtnL + gBtnW), 190);
+    SetRect(&r, kBtnL, 162, (short)(kBtnL + gBtnW), 182);
     /* ★★★★ WAS "Configure...", WHICH HAS BEEN DEAD SINCE THE PANEL EXISTED. It is
      * now the initiator-pairing button, because pairing is the one action that acts
      * on a SELECTED responder and this is the selection-driven slot that did nothing.
@@ -3734,11 +3737,13 @@ static void MakeControls(void)
      * ⚠ Ellipsis, like Delete and Pair: it opens a window and asks for something. The
      * comment on Disconnect explains the rule -- an ellipsis promises further input,
      * so omitting it here would be the mirror of Disconnect's error. */
-    SetRect(&r, kBtnL, 198, (short)(kBtnL + gBtnW), 218);
+    SetRect(&r, kBtnL, 186, (short)(kBtnL + gBtnW), 206);
     PStr(t, "Rename\311");      gRename = NewControl(gWin, &r, t, true, 0,0,1, pushButProc, 0);
+    SetRect(&r, kBtnL, 210, (short)(kBtnL + gBtnW), 230);
+    PStr(t, "Buttons\311");     gButtons = NewControl(gWin, &r, t, true, 0,0,1, pushButProc, 0);
     /* ⚠ SCAN MOVED DOWN 22px to make that room. It keeps a visible gap above it
      * because it is the one button here that does NOT act on the selection. */
-    SetRect(&r, kBtnL, 236, (short)(kBtnL + gBtnW), 256);
+    SetRect(&r, kBtnL, 240, (short)(kBtnL + gBtnW), 260);
     /* ★ WAS "Set Up New Device...", AND THE USER IS RIGHT THAT IT LIED.
      * Tiger's button of that name launches the Bluetooth Setup Assistant and
      * genuinely begins configuring a new device. Ours only runs an inquiry --
@@ -3770,8 +3775,8 @@ static void MakeControls(void)
     /* ⚠ BESIDE Scan, not below it. The old row (y 240) is where Scan now sits, and the
      * details box below starts at a fixed y=268 -- there is no vertical room left, but
      * there is plenty to the right of a button only gBtnW wide. */
-    SetRect(&r, (short)(kBtnL + gBtnW + 12), 238,
-               (short)(kBtnL + gBtnW + 46), 254);
+    SetRect(&r, (short)(kBtnL + gBtnW + 12), 242,
+               (short)(kBtnL + gBtnW + 46), 258);
     if (r.right > kBtnR) { r.right = kBtnR; r.left = (short)(kBtnR - 34); }
     PStr(t, "");
     gArrows = NewControl(gWin, &r, t, false, 0, 0, 1,
@@ -3800,6 +3805,7 @@ static void MakeControls(void)
     HiliteControl(gDisconnect, 255);
     HiliteControl(gConfigure, 255);
     HiliteControl(gRename, 255);
+    HiliteControl(gButtons, 255);
 }
 
 /* The write-a-command-into-the-block protocol lived here. It is deleted rather than
@@ -3910,6 +3916,9 @@ static void SyncButtons(void)
          * when the radio is off would be inventing a dependency that does not exist. */
         HiliteControl(gRename,
                       (gSelRow >= 0 && gSelRow < gRowCount) ? 0 : 255);
+        HiliteControl(gButtons,
+                      (gSelRow >= 0 && gSelRow < gRowCount && gRow[gSelRow].codKnown
+                       && CodIsPad(gRow[gSelRow].cod)) ? 0 : 255);
     }
     /* ★★★★ PAIR IS LIVE NOW, for any selected row. Unlike Delete it is deliberately
      * NOT limited to already-paired rows: pairing an unpaired responder is the whole
@@ -5324,6 +5333,9 @@ static const char *kHelpText =
 "\r"
 "Connect does not dial the device: it stops this Mac refusing it, and the device then reconnects on its own. On a keyboard or mouse, press a key or move it to wake it up. The status changes to Paired, disconnected as soon as you click Connect, and to Connected when the device comes back.\r"
 "\r"
+"Buttons -- for a gamepad that is connected: chooses the key or mouse button each control "
+"stands for. Choices are kept in profiles; Default never changes.\r"
+"\r"
 "Delete -- removes the pairing entirely and the device disappears from the list at "
 "once. It comes back only when a new scan actually finds it, which for a keyboard or mouse means it has to be in pairing mode: switch it off and on first. It must then be paired again to be used. If the "
 "device is in the Bluetooth module's own memory, the warning says so: that memory "
@@ -5984,6 +5996,10 @@ static Rect NicknameFieldFrame(short wide)
     return r;
 }
 
+/* What the name dialog says: the device's nickname, or a gamepad profile's name. */
+static const char *gAskPrompt = "Name for this device:";
+static Boolean     gAskNote   = true;
+
 static void DrawNicknameContent(WindowPtr w, TEHandle te)
 {
     Rect    r = w->portRect, frame;
@@ -6005,7 +6021,7 @@ static void DrawNicknameContent(WindowPtr w, TEHandle te)
     TextFont(systemFont); TextSize(12);
     TextFace(normal);
     MoveTo(16, 26);
-    PStr(t, "Name for this device:");
+    PStr(t, gAskPrompt);
     DrawString(t);
 
     frame = NicknameFieldFrame((short)(r.right - r.left));
@@ -6015,6 +6031,8 @@ static void DrawNicknameContent(WindowPtr w, TEHandle te)
      * so it always has the focus. */
     (void)DrawThemeFocusRect(&frame, true);
     if (te != NULL) TEUpdate(&(*te)->viewRect, te);
+
+    if (!gAskNote) { DrawControls(w); return; }
 
     /* ⭐ A NOTE ICON, NOT A CAUTION ONE. The Chooser shows a caution triangle because
      * it is warning that something will FAIL. This line tells the user how to undo a
@@ -6044,7 +6062,7 @@ static void DrawNicknameContent(WindowPtr w, TEHandle te)
 }
 
 /* true = the user accepted. outName is a C string of at most kAlChars-1 characters. */
-static Boolean AskForNickname(const char *current, char *outName)
+static Boolean AskForName(ConstStr255Param title, const char *current, char *outName)
 {
     WindowPtr     w;
     ControlHandle okBtn = NULL, cancelBtn = NULL;
@@ -6063,7 +6081,7 @@ static Boolean AskForNickname(const char *current, char *outName)
             (qd.screenBits.bounds.bottom - high) / 2,
             (qd.screenBits.bounds.right  + wide) / 2,
             (qd.screenBits.bounds.bottom + high) / 2);
-    w = NewCWindow(NULL, &r, "\pRename Device", true, movableDBoxProc,
+    w = NewCWindow(NULL, &r, title, true, movableDBoxProc,
                    (WindowPtr)-1L, false, 0);
     if (w == NULL) return false;
     SetPort(w);
@@ -6108,6 +6126,7 @@ static Boolean AskForNickname(const char *current, char *outName)
     DrawNicknameContent(w, te);
 
     while (go) {
+        PadWindowBeat();               /* this may be over the gamepad window */
         TEIdle(te);                    /* ⚠ see the note above: the caret must blink */
         if (WaitNextEvent(mDownMask | keyDownMask | autoKeyMask | updateMask | activMask,
                           &e, 6, NULL)) {
@@ -6117,7 +6136,8 @@ static Boolean AskForNickname(const char *current, char *outName)
                     BeginUpdate(w);
                     DrawNicknameContent(w, te);
                     EndUpdate(w);
-                } else if ((WindowPtr)e.message == gWin) {
+                } else if (!PadWindowUpdate((WindowPtr)e.message)
+                           && (WindowPtr)e.message == gWin) {
                     RedrawPanelWindow();
                 }
                 break;
@@ -6195,6 +6215,83 @@ static Boolean AskForNickname(const char *current, char *outName)
     DisposeWindow(w);
     if (gWin != NULL) { SetPort(gWin); RedrawPanelWindow(); }
     return accepted;
+}
+
+static Boolean AskForNickname(const char *current, char *outName)
+{
+    gAskPrompt = "Name for this device:";
+    gAskNote   = true;
+    return AskForName("\pRename Device", current, outName);
+}
+
+/* ---- for bt_padwin.c ---- */
+
+/* `out` holds BT_PADNAME_CHARS, which is kAlChars. */
+Boolean PanelAskName(ConstStr255Param title, const char *prompt, const char *current, char *out)
+{
+    Boolean ok;
+    gAskPrompt = prompt;
+    gAskNote   = false;
+    ok = AskForName(title, current, out);
+    SetMenusForModal(true);             /* the gamepad window is still up */
+    return ok;
+}
+void PanelRedraw(void)                { RedrawPanelWindow(); }
+void PanelMenusModal(Boolean modal)   { SetMenusForModal(modal); }
+
+static void PadAlert(const char *msg, const char *expl)
+{
+    Str255 a, b;
+    SInt16 hit = 0;
+    PStr(a, msg);
+    PStr(b, expl);
+    (void)StandardAlert(kAlertNoteAlert, a, b, NULL, &hit);
+}
+
+/* Where the driver keeps what it shares about gamepads; NULL from a driver without it,
+ * which answers an unknown command with a small number. */
+static BTPadShare *PadShare(void)
+{
+    BTPadShare   *sh;
+    unsigned long till = TickCount() + 60, got;
+    if (gBlock == NULL || MailboxSend(kCmdPadShare, 0, 0) != noErr) return NULL;
+    while (!MailboxCaughtUp()) {
+        unsigned long now;
+        if (TickCount() > till) return NULL;
+        Delay(2, &now);
+    }
+    got = gBlock[kWCmdResult];
+    if (got < 0x10000UL || (got & 3) != 0) return NULL;
+    sh = (BTPadShare *)got;
+    return (sh->magic == BT_PADSHARE_MAGIC && sh->version == BT_PADSHARE_VERS) ? sh : NULL;
+}
+
+static void EditPadButtons(const DispRow *d)
+{
+    BTPadShare   *sh = PadShare();
+    unsigned long hi = d->addrHi, lo = d->addrLo;      /* the list may rebuild meanwhile */
+    char          name[64];
+    short         i;
+
+    if (sh == NULL) {
+        PadAlert("The Bluetooth driver cannot change gamepad buttons.",
+                 "Install the USB Bluetooth Support extension that came with this control "
+                 "panel, then restart.");
+        return;
+    }
+    for (i = 0; i < BT_PADSHARE_PADS; i++)
+        if (sh->pad[i].hi == hi && sh->pad[i].lo == lo) break;
+    if (i == BT_PADSHARE_PADS) {
+        PadAlert("The gamepad is not connected.",
+                 "Switch it on, move a stick or press a button, and try again.");
+        return;
+    }
+    strncpy(name, RowNameOf(d), sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
+    if (PadWindowRun(sh, hi, lo, name) == kPadWinNotSaved)
+        PadAlert("The gamepad profiles could not be saved.",
+                 "The buttons work as you chose until the next restart. Check that the "
+                 "startup disk is not full or locked.");
 }
 
 static void DrawAboutContent(WindowPtr w, ControlHandle okBtn)
@@ -7086,6 +7183,8 @@ int main(void)
                                 InvalRect(&gWin->portRect);
                             }
                         }
+                        else if (c == gButtons && gSelRow >= 0 && gSelRow < gRowCount)
+                            EditPadButtons(&gRow[gSelRow]);
                         else if (c == gConfigure && gSelRow >= 0 && gSelRow < gRowCount) {
                             Str255 msg, expl;
                             AlertStdAlertParamRec p;

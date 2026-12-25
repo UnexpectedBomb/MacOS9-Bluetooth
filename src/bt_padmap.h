@@ -26,7 +26,10 @@ typedef struct {
     BTPadField     button[BT_PAD_BUTTONS];     /* by HID button number, less one */
     short          nButtons;                   /* the highest one declared */
     BTPadField     second[2][2];               /* { Z, Rz } and { Rx, Ry } */
-    short          stick;                      /* which of them is the second stick; -1 = not known yet */
+    /* Some pads put the second stick in Z and Rz and their analog triggers in Rx and Ry,
+     * others the reverse. The pair that rests in the middle is the stick; until a report
+     * shows that, this is -1 and the stick does nothing. */
+    short          stick;
 } BTPadMap;
 
 /* Fills *map from a report descriptor. Returns 0 if it describes no joystick or gamepad
@@ -44,36 +47,68 @@ unsigned short BT_PadCollect(unsigned char *buf, unsigned short cap, unsigned sh
 unsigned short BT_PadFindDescriptor(const unsigned char *attr, unsigned short len,
                                     const unsigned char **desc);
 
-/* A framed input report (A1 ...) as the keyboard report that plays the same keys, for
- * BT_KeyEvents with a BTKeyState of its own. Returns 0 if it carries no controls.
- *
- *     d-pad, stick   arrows       left shoulder   Shift    left trigger   Z
- *     south button   Space        right shoulder  Tab      right trigger  X
- *     east           Return       select          Escape
- *     west           Control      start           P
- *     north          Option
- *
- * The second stick is the pointer's, and pressing the sticks in clicks: BT_PadPointer. The
- * right one holds Control too, because a right click on Mac OS 9 is a Control-click. */
-int BT_PadDecode(const BTPadMap *map, const unsigned char *p, unsigned short len,
-                 BTHidReport *out);
+/* What each control does. A button holds a HID keyboard usage or one of these. */
+#define BT_PADACT_NONE   0x00
+#define BT_PADACT_LEFT   0xF0       /* mouse button */
+#define BT_PADACT_RIGHT  0xF1       /* with Control: that is a right click on Mac OS 9 */
 
-/* The second stick, for the pointer. */
+enum {                              /* the d-pad and the sticks */
+    BT_PADDIR_NONE = 0,
+    BT_PADDIR_ARROWS,
+    BT_PADDIR_LEFTRIGHT,            /* arrow keys, one axis only */
+    BT_PADDIR_UPDOWN,
+    BT_PADDIR_WASD,
+    BT_PADDIR_POINTER,              /* sticks only */
+    BT_PADDIR_COUNT
+};
+#define BT_PAD_SPEEDS    4
+
+typedef struct {
+    unsigned char button[BT_PAD_BUTTONS];   /* by HID button number, less one */
+    unsigned char stick[2];
+    unsigned char dpad;
+    unsigned char speed;                    /* of the pointer, 0..BT_PAD_SPEEDS-1 */
+} BTPadConfig;
+
+/* The Default profile, by where the buttons usually are on a pad that declares as many:
+ *
+ *     d-pad, left stick  arrows     left shoulder   Shift    left trigger   Z
+ *     south button       Space      right shoulder  Tab      right trigger  X
+ *     east               Return     select          Escape   left stick in  click
+ *     west               Control    start           P        right stick in right click
+ *     north              Option     right stick     the pointer
+ */
+void BT_PadStandard(const BTPadMap *map, BTPadConfig *cfg);
+
+/* 1 if the pad's buttons follow Android's order, 0 for the PC one. */
+int BT_PadIsAndroid(const BTPadMap *map);
+
+/* A framed input report (A1 ...) as the keyboard report that plays the same keys, for
+ * BT_KeyEvents with a BTKeyState of its own. Returns 0 if it carries no controls. */
+int BT_PadDecode(BTPadMap *map, const BTPadConfig *cfg, const unsigned char *p,
+                 unsigned short len, BTHidReport *out);
+
+/* The pointer's share of a report. */
 typedef struct {
     short         x, y;         /* speed, -256..256, right and down positive */
-    unsigned char buttons;      /* 1 = left: left stick pressed in; 2 = right: right one */
+    unsigned char buttons;      /* 1 = left, 2 = right */
     long          carryX, carryY;
 } BTPadPointer;
 
-/* Reads the second stick from a report. Some pads put it in Z and Rz and their analog
- * triggers in Rx and Ry, others the reverse: the pair that rests in the middle is the stick,
- * and until a report shows that, nothing moves. Returns 0 if the report has no controls of
- * this kind, and then leaves *s alone. */
-int BT_PadPointerRead(BTPadMap *map, const unsigned char *p, unsigned short len,
-                      BTPadPointer *s);
+/* Returns 0 if the report has no controls, and then leaves *s alone. */
+int BT_PadPointerRead(BTPadMap *map, const BTPadConfig *cfg, const unsigned char *p,
+                      unsigned short len, BTPadPointer *s);
 
 /* The motion for `ms` milliseconds at the current speed. Keeps the fraction for next time. */
-void BT_PadPointerMove(BTPadPointer *s, unsigned long ms, short *dx, short *dy);
+void BT_PadPointerMove(BTPadPointer *s, const BTPadConfig *cfg, unsigned long ms,
+                       short *dx, short *dy);
+
+/* Which controls are held: bit 0..15 the buttons, then these. */
+#define BT_PADHELD_DPAD    0x10000UL
+#define BT_PADHELD_STICK1  0x20000UL
+#define BT_PADHELD_STICK2  0x40000UL
+int BT_PadHeld(BTPadMap *map, const unsigned char *p, unsigned short len, unsigned long *held);
+unsigned long BT_PadHas(const BTPadMap *map);       /* the same bits, for what exists */
 
 /* The battery level a report carries, 0..100, or -1. */
 int BT_PadBattery(const BTPadMap *map, const unsigned char *p, unsigned short len);
