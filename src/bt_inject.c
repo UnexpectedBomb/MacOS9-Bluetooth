@@ -742,6 +742,24 @@ long gCurDevPtr;         /* v16.4: our CursorDevicePtr, so BTCheck can name our 
 unsigned long gMouseReports, gMouseMoves, gMouseBtnChanges, gMouseDropped;
 unsigned long gMouseWheelSeen, gCurNewErr, gCurCreated;
 
+/* Mac OS 9 has no second button: its secondary click is Control-click, and events take their
+ * modifiers from the KeyMap. The same as in the MacOS9-Trackpad driver. Control held on a
+ * keyboard is left alone. */
+static unsigned char gControlHeld;
+
+static void HoldControl(int down)
+{
+    volatile UInt8 *map = (volatile UInt8 *)kLMKeyMap;
+    if (down) {
+        if (map[7] & 0x08) return;
+        map[7] |= 0x08;
+        gControlHeld = 1;
+    } else if (gControlHeld) {
+        if (!(((const UInt8 *)gKeyMap)[7] & 0x08)) map[7] &= (UInt8)~0x08;
+        gControlHeld = 0;
+    }
+}
+
 /* ⚠ INTERRUPT LEVEL. Plain arithmetic plus two Cursor Device Manager traps; no
  * allocation, no File Manager, no Resource Manager. */
 void BT_InjectMouse(short dx, short dy, unsigned char buttons, short wheel)
@@ -755,7 +773,7 @@ void BT_InjectMouse(short dx, short dy, unsigned char buttons, short wheel)
     gMouseReports++;
     /* ⚠ COUNTED, NOT INJECTED. Apple's own mouse module has no wheel path and the
      * Cursor Device Manager exposes no wheel call, so there is nothing to deliver it
-     * through -- and the A1015, the only mouse in scope, has no wheel at all. Counting
+     * through here: bt_scroll.c scrolls in its own way. Counting
      * it means a device that DOES send one shows up in the log instead of the field
      * being silently dropped and later rediscovered. */
     if (wheel != 0) gMouseWheelSeen++;
@@ -766,6 +784,7 @@ void BT_InjectMouse(short dx, short dy, unsigned char buttons, short wheel)
          * this report. BT_DeferRequest only ENQUEUES and coalesces, so calling it on
          * every dropped report is safe and costs one notification. */
         gMouseDropped++;
+        if (b == 0) HoldControl(0);
         gCurWant = 1;
         BT_DeferRequest();
         return;
@@ -781,6 +800,10 @@ void BT_InjectMouse(short dx, short dy, unsigned char buttons, short wheel)
         e = CursorDeviceMove(dev, (long)dx, (long)dy);
         if (e != noErr && gCurMoveErr == 0) gCurMoveErr = 0x10000L | (long)(short)e;
     }
+    if (b & 2) {                        /* the button pressed first says which click it is */
+        if (gCurButtons == 0) HoldControl(1);
+        b = (unsigned char)((b & ~2) | 1);
+    }
     if (b != gCurButtons) {
         OSErr e;
         gMouseBtnChanges++;
@@ -788,6 +811,7 @@ void BT_InjectMouse(short dx, short dy, unsigned char buttons, short wheel)
         if (e != noErr && gCurBtnErr == 0) gCurBtnErr = 0x10000L | (long)(short)e;
         gCurButtons = b;
     }
+    if (b == 0) HoldControl(0);         /* after the button is up */
 }
 
 /* 'BTMS' in our record's refCon (adbhook1): ours, not a reused address. */
@@ -1267,6 +1291,7 @@ void BT_MouseFinalize(void)
     gCurDevPrev = 0;
     __asm__ volatile ("sync" ::: "memory");
     gCurButtons = 0;
+    HoldControl(0);
     /* adbhook1: dispose only a record the Cursor Device Manager still holds and that is
      * still ours. Before this fix a wake left gCurDev pointing at a record ADBReInit had
      * already freed, and this line disposed it a second time. */

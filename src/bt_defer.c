@@ -53,6 +53,7 @@
 #include "bt_pump.h"            /* the counters bt_probe.c mirrors */
 #include "bt_defer.h"
 #include "bt_remote.h"
+#include "bt_scroll.h"
 #include "bt_keyfile.h"
 #include "bt_sndreg.h"
 #include "bt_inject.h"          /* BT_MouseServiceAtTask -- the cursor device */
@@ -109,6 +110,7 @@ static pascal void bt_defer_resp(NMRecPtr nmReqPtr)
     BT_MouseServiceAtTask();
     BT_SoundServiceAtTask();
     BT_PlayerServiceAtTask();
+    BT_ScrollServiceAtTask();
     /* ★ and any owed low-battery warning. Last, because it can put a DIALOG in front
      * of the user: the file writes above must be on disk before anything blocks on a
      * click. */

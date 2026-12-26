@@ -12,6 +12,7 @@
  *  "obviously safe" is how a file stays unaudited until it isn't.
  */
 #include "bt_bootreport.h"
+#include "bt_wheel.h"
 
 int BT_DecodeBootKeyboard(const unsigned char *p, unsigned short len,
                           BTBootReport *out)
@@ -368,8 +369,8 @@ int BT_DecodeMouseReport(const unsigned char *p, unsigned short len,
     if (p == 0 || out == 0) return 0;
 
     /* Magic Mouse 2 (004C:0269), from its report descriptor as Tiger reads it:
-     * A1 12 | buttons | X16 LE | Y16 LE | 2 pad. */
-    if (len == 9 && p[0] == HIDP_DATA_INPUT && p[1] == BT_RID_MAGIC_MOUSE) {
+     * A1 12 | buttons | X16 LE | Y16 LE | 2 pad. Longer when it tells of the fingers. */
+    if (BT_IsTouchMouse(p, len)) {
         out->buttons  = (unsigned char)(p[2] & 0x03);
         out->dx       = (short)(p[3] | ((unsigned short)p[4] << 8));
         out->dy       = (short)(p[5] | ((unsigned short)p[6] << 8));

@@ -104,9 +104,8 @@ void BT_MediaServiceAtTask(void);
  * at task level even when the hook never fires.
  * BT_MouseFinalize takes the hook out and disposes the device, also task level.
  *
- * ⚠ `wheel` is COUNTED, NOT DELIVERED: the Cursor Device Manager has no wheel call and
- * the A1015 has no wheel. It is carried this far so a device that sends one appears in
- * the log rather than being silently discarded. */
+ * `wheel` is only counted here: the Cursor Device Manager has no wheel call. The scrolling
+ * itself is BT_ScrollBy, in bt_scroll.c. */
 void BT_InjectMouse(short dx, short dy, unsigned char buttons, short wheel);
 void BT_MouseServiceAtTask(void);
 void BT_MouseFinalize(void);

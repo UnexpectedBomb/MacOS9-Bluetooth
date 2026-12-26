@@ -30,11 +30,19 @@ typedef struct {
      * others the reverse. The pair that rests in the middle is the stick; until a report
      * shows that, this is -1 and the stick does nothing. */
     short          stick;
+    BTPadField     wheel;                      /* mice only */
 } BTPadMap;
 
 /* Fills *map from a report descriptor. Returns 0 if it describes no joystick or gamepad
  * with a direction control or a button. */
 int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map);
+
+/* The same for a mouse: X, Y, wheel and buttons. Returns 0 if it describes none. */
+int BT_MouseMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map);
+
+/* A framed input report by that map. Returns 0 if it carries no motion. */
+int BT_MouseMapDecode(const BTPadMap *map, const unsigned char *p, unsigned short len,
+                      BTMouseReport *out);
 
 /* Collects an SDP attribute value from the bytes BTstack hands out one at a time: byte `at`
  * of a value `len` long. BTstack reports len 0 until the value's own header has gone by, so

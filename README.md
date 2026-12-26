@@ -34,11 +34,25 @@ that Mac and on no other:
 
 | | |
 |---|---|
-| Mouse | Apple **Magic Mouse 2**: cursor, buttons and battery; no scrolling |
+| Mouse | Apple **Magic Mouse 2**: cursor, buttons and battery; scrolling is new and untested |
 | Gamepad | **8BitDo SN30 Pro**, see below |
 | Headphones | **P9A**, see below |
 
+## Scrolling
+
+Any mouse with a wheel, and a finger moved on a Magic Mouse 2, scroll the window under the
+pointer if it is the front one. Mac OS 9 has no such event, so the driver has the program run its
+own scroll bar procedure, once per line; the code is that of
+[MacOS9-Trackpad](https://github.com/brunocastello/MacOS9-Trackpad), and with both installed they
+share it. A window that draws its own scroll bars instead of using the system's does not scroll.
+Mice are read by their own HID descriptor, so nothing is specific to one model.
+
+**Not tested with a Bluetooth mouse yet**, and no mouse with a wheel has been tried.
+
 ## Gamepads
+
+The right button of any mouse is a Control-click, which opens contextual menus. Tested with the
+Magic Mouse 2.
 
 A joystick or gamepad works as a keyboard and mouse: the d-pad, buttons and left stick type
 keys, the right stick moves the pointer, and pressing the sticks in clicks. The layout is read
