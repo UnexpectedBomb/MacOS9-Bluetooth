@@ -39,7 +39,8 @@ enum {
     kAvLogSendErr,          /* BTstack's answer, first time only */
     kAvLogNotStarted,       /* the format cannot be sent */
     kAvLogLive,             /* 1 the Mac's sound begins, 0 it paused */
-    kAvLogNoAnswer          /* the state it was in */
+    kAvLogNoAnswer,         /* the state it was in */
+    kAvLogLinkLost          /* the HCI reason; the driver calls the device back */
 };
 
 typedef struct {
