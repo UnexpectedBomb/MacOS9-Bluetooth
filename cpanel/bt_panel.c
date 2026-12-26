@@ -67,7 +67,7 @@
  * check-block-words.py fails the build if this drifts from src/bt_probe.c. */
 #define kWIfaceVIDPID 155
 #define kWStkPump  65          /* BTstack run-loop iterations                    */
-#define kWEnd        841   /* ⚠ MUST track src/bt_probe.c -- CMake fails the build if not */
+#define kWEnd        889   /* ⚠ MUST track src/bt_probe.c -- CMake fails the build if not */
 
 /* ---- M6: the scan channel. ⚠⚠ THESE MUST MATCH src/bt_probe.c EXACTLY ---------
  * The panel is a separately built binary, so a disagreement here is not a compile
@@ -133,6 +133,8 @@
 #define kLiveMax        4
 #define kWNameCount     675
 #define kWNameBase      676
+#define kWNameMore      841
+#define kNameSlots      8
 #define kWConnPeerHi    311
 #define kWConnPeerLo    312
 #define kWRlkA0Hi   315
@@ -2081,8 +2083,9 @@ static const char *NameFromBlock(const DispRow *d, char *scratch)
 {
     short si;
     if (gBlock == NULL) return NULL;
-    for (si = 0; si < (short)gBlock[kWNameCount] && si < 2; si++) {
-        unsigned long base = (unsigned long)kWNameBase + (unsigned long)si * 8;
+    for (si = 0; si < (short)gBlock[kWNameCount] && si < kNameSlots; si++) {
+        unsigned long base = si < 2 ? (unsigned long)kWNameBase + (unsigned long)si * 8
+                                    : (unsigned long)kWNameMore + (unsigned long)(si - 2) * 8;
         short wi, n = 0;
         if (gBlock[base + 0] != d->addrHi || gBlock[base + 1] != d->addrLo) continue;
         for (wi = 0; wi < 6; wi++) {

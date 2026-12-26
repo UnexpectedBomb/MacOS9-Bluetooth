@@ -816,7 +816,7 @@ void BT_SampleLiveConns(void);
 #define kLiveSlots 4
 extern unsigned long gLiveCount, gLiveAddr[kLiveSlots][2];
 /* v13.0: the device's OWN name, asked over a live link. See bt_btstack.c. */
-#define kNameSlots 2
+#define kNameSlots 8
 #define kNameChars 24
 void BT_RequestNameIfUnknown(unsigned long hi, unsigned long lo);
 extern unsigned long gNameCount, gNameAddr[kNameSlots][2], gNameReqs, gNameOks;

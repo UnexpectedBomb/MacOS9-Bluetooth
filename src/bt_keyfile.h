@@ -69,6 +69,7 @@ void BT_BatteryWarnIfPending(void);
  * BT_NamesFlushIfDirty is TASK LEVEL, from the defer response. The driver owns this
  * file because it is what issued Remote_Name_Request. */
 void BT_NamesNote(void);
+void BT_NamesLoad(void);         /* TASK LEVEL, at startup: names told in earlier sessions */
 void BT_NamesFlushIfDirty(void);
 
 extern unsigned long gBatFlushes;    /* flushes that found a reading to write     */

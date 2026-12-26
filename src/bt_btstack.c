@@ -792,11 +792,12 @@ unsigned long gLiveCount, gLiveAddr[kLiveSlots][2];
  * ⚠ 24 characters, not 248. The HCI event carries up to 248 bytes and the block cannot
  * afford that per device; 24 covers "Apple Wireless Keyboard" and "Pixel 7 Pro" with
  * room to spare, and the panel is what displays it. */
-#define kNameSlots 2
+#define kNameSlots 8      /* as many as there can be link keys; loaded from the names file */
 #define kNameChars 24
 unsigned long gNameCount;
 unsigned long gNameAddr[kNameSlots][2];
 unsigned char gNameText[kNameSlots][kNameChars];
+static unsigned char gNameFresh[kNameSlots];    /* told in this session, not only remembered */
 unsigned long gNameReqs, gNameOks, gNameDeferred;
 /* v13.1: the stuck-inquiry recovery, and whether it worked. */
 unsigned long gInqRetries, gInqRecovered;
@@ -812,8 +813,8 @@ static int NameSlotFor(unsigned long hi, unsigned long lo)
 void BT_RequestNameIfUnknown(unsigned long hi, unsigned long lo)
 {
     bd_addr_t a;
-    if (NameSlotFor(hi, lo) >= 0) return;          /* already asked and answered */
-    if (gNameCount >= kNameSlots) return;
+    int had = NameSlotFor(hi, lo);
+    if (had >= 0 && gNameFresh[had]) return;       /* already asked and answered */
     /* ⚠⚠⚠ NEVER WHILE AN INQUIRY IS RUNNING, AND THIS COST A WORKING STACK.
      *
      * v13.0 asked for the name from Connection Complete without considering that a
@@ -840,6 +841,50 @@ void BT_RequestNameIfUnknown(unsigned long hi, unsigned long lo)
     /* page_scan_repetition_mode 0 and clock_offset 0: both are hints that only matter
      * when PAGING, and we are asking over a link that already exists. */
     (void)gap_remote_name_request(a, 0, 0);
+}
+
+/* Two devices can connect at once and the controller takes one request at a time, and none
+ * during a scan: whoever is connected and has not answered yet is asked again. */
+static void AskNamesAgain(void)
+{
+    static unsigned long last;
+    unsigned long now = (unsigned long)hal_time_ms(), i;
+    if (now - last < 5000UL || gNameReqs - gNameOks >= 30) return;
+    for (i = 0; i < gLiveCount && i < kLiveSlots; i++) {
+        int sl = NameSlotFor(gLiveAddr[i][0], gLiveAddr[i][1]);
+        if ((gLiveAddr[i][0] | gLiveAddr[i][1]) == 0 || (sl >= 0 && gNameFresh[sl])) continue;
+        last = now;
+        BT_RequestNameIfUnknown(gLiveAddr[i][0], gLiveAddr[i][1]);
+        return;
+    }
+}
+
+/* Keeps a name just told. Returns 1 if that is news for the file. */
+static int NameKeep(unsigned long hi, unsigned long lo, const unsigned char *text)
+{
+    int sl = NameSlotFor(hi, lo);
+    unsigned int i;
+    if (sl >= 0) {
+        gNameFresh[sl] = 1;
+        if (memcmp(gNameText[sl], text, kNameChars) == 0) return 0;
+        memcpy(gNameText[sl], text, kNameChars);
+        return 1;
+    }
+    if (gNameCount >= kNameSlots) {                 /* full: the oldest goes */
+        for (i = 1; i < kNameSlots; i++) {
+            gNameAddr[i - 1][0] = gNameAddr[i][0];
+            gNameAddr[i - 1][1] = gNameAddr[i][1];
+            memcpy(gNameText[i - 1], gNameText[i], kNameChars);
+            gNameFresh[i - 1] = gNameFresh[i];
+        }
+        gNameCount = kNameSlots - 1;
+    }
+    gNameAddr[gNameCount][0] = hi;
+    gNameAddr[gNameCount][1] = lo;
+    memcpy(gNameText[gNameCount], text, kNameChars);
+    gNameFresh[gNameCount] = 1;
+    gNameCount++;
+    return 1;
 }
 
 /* Defined with the registry, far below; BT_SampleLiveConns needs it here. */
@@ -889,6 +934,7 @@ void BT_SampleLiveConns(void)
     }
     AddLive(gConnPeerHi, gConnPeerLo);
     for (i = 0; i < gPagedCount && i < kPagedSlots; i++) AddLive(gPagedAddr[i][0], gPagedAddr[i][1]);
+    AskNamesAgain();
 }
 
 void BT_SetBlocked(unsigned long hi, unsigned long lo, int on)
@@ -3011,11 +3057,11 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         hci_event_remote_name_request_complete_get_bd_addr(packet, who);
         hi = ((unsigned long)who[0] << 16) | ((unsigned long)who[1] << 8) | who[2];
         lo = ((unsigned long)who[3] << 16) | ((unsigned long)who[4] << 8) | who[5];
-        if (NameSlotFor(hi, lo) < 0 && gNameCount < kNameSlots) {
+        {
+            unsigned char text[kNameChars];
             const char *nm = hci_event_remote_name_request_complete_get_remote_name(packet);
             unsigned int k;
-            gNameAddr[gNameCount][0] = hi;
-            gNameAddr[gNameCount][1] = lo;
+            memset(text, 0, sizeof(text));
             /* ⚠ BOUNDED COPY FROM AN EVENT BUFFER. The name field is up to 248 bytes
              * and is NOT guaranteed NUL-terminated by the controller -- the spec pads
              * with zeros but a short or hostile answer must not walk off the end.
@@ -3034,18 +3080,18 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
                 unsigned short srcLen = 0;
                 while (srcLen < 248 && nm[srcLen] != 0) srcLen++;
                 k = (unsigned int)BT_Utf8ToMacRoman((const unsigned char *)nm, srcLen,
-                                                    gNameText[gNameCount],
+                                                    text,
                                                     (unsigned short)(kNameChars - 1));
             }
-            gNameText[gNameCount][k] = 0;
-            gNameCount++;
+            text[k] = 0;
             gNameOks++;
+            if (k == 0) break;
             /* ★ Put it where the CSM can read it. Interrupt-safe: a dirty flag plus
              * BT_DeferRequest, which only ENQUEUES -- the File Manager write happens at
              * task level in BT_NamesFlushIfDirty. ⚠ ASKING for the hop is the point:
              * v14.2 marked the battery dirty and never requested one, and the file was
              * never written. */
-            BT_NamesNote();
+            if (NameKeep(hi, lo, text)) BT_NamesNote();
         }
         break;
     }

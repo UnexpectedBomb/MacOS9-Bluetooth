@@ -1952,8 +1952,9 @@ enum {
 
     kWLiveA2Hi          = 837,       /* the live list goes on: two more {hi, lo}        */
     kWLiveA3Lo          = 840,
+    kWNameMore          = 841,       /* .. 888 : name slots 2 to 7, as at kWNameBase     */
 
-    kWEnd = 841,                     /* 'ENDS' */
+    kWEnd = 889,                     /* 'ENDS' */
 
     /* ⚠⚠⚠ DERIVED, NEVER TYPED. THIS WAS A SYSTEM HEAP SCRIBBLER IN 14.6.
      *
@@ -2043,7 +2044,7 @@ BT_ASSERT(bt_linkup_below_end,  kWLinkUp < kWEnd);
 BT_ASSERT(bt_forgot_below_end,  kWPagedForgot < kWEnd);
 BT_ASSERT(bt_block_below_end,   kWBlockDrops < kWEnd);
 BT_ASSERT(bt_live_below_end,    kWLiveA3Lo < kWEnd);
-BT_ASSERT(bt_name_below_end,    kWNameBase + 2 * 8 - 1 < kWEnd);
+BT_ASSERT(bt_name_below_end,    kWNameMore + (kNameSlots - 2) * 8 == kWEnd);
 BT_ASSERT(bt_inqrec_below_end,  kWInqRecovered < kWEnd);
 BT_ASSERT(bt_paged_below_end,  kWPagedEnd < kWEnd);
 BT_ASSERT(bt_ccap_fits,        kWCreateConn + 4 - 1 == kWCreateConnEnd);
@@ -3698,7 +3699,8 @@ void BT_StackPoll(unsigned long state)
              * zero bytes are the terminator rather than garbage. */
             unsigned int si, wi;
             for (si = 0; si < kNameSlots; si++) {
-                unsigned int base = (unsigned int)kWNameBase + si * 8;
+                unsigned int base = si < 2 ? (unsigned int)kWNameBase + si * 8
+                                           : (unsigned int)kWNameMore + (si - 2) * 8;
                 Note(base + 0, gNameAddr[si][0]);
                 Note(base + 1, gNameAddr[si][1]);
                 for (wi = 0; wi < 6; wi++) {
@@ -5374,6 +5376,7 @@ static OSStatus ProbeInitialize(USBDeviceRef device, USBDeviceDescriptorPtr pDes
     BT_DeferInit();
     BT_AlertInit();
     BT_KeyFileLoad();
+    BT_NamesLoad();
     BT_LoadShowAllFlag();
     BT_LoadPadProfiles();
     BT_AvLinkSound(BT_SoundRegister());
@@ -5509,6 +5512,7 @@ static OSStatus ProbeInitializeInterface(UInt32 interfaceNum,
      * level, and both of these need it. See the note there. */
     BT_DeferInit();
     BT_KeyFileLoad();
+    BT_NamesLoad();
     BT_AvLinkSound(BT_SoundRegister());
 
     InitPB(&gCfgPB, interfaceRef, ConfigStep);

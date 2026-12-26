@@ -537,6 +537,37 @@ void BT_NamesNote(void)
     BT_DeferRequest();
 }
 
+void BT_NamesLoad(void)
+{
+    static int    done;
+    FSSpec        spec;
+    unsigned long hdr[3], rec[2], i;
+    unsigned char nm[kNmChars];
+    long          dirID, n = (long)sizeof(hdr);
+    short         vRefNum, ref;
+
+    if (done) return;
+    done = 1;
+    if (FindFolder(kOnSystemDisk, kPreferencesFolderType, kDontCreateFolder,
+                   &vRefNum, &dirID) != noErr) return;
+    if (FSMakeFSSpec(vRefNum, dirID, "\pBluetooth Device Names", &spec) != noErr) return;
+    if (FSpOpenDF(&spec, fsRdPerm, &ref) != noErr) return;
+    if (FSRead(ref, &n, hdr) == noErr && hdr[0] == kNmMagic && hdr[1] == kNmFmtVer)
+        for (i = 0; i < hdr[2] && gNameCount < kNameSlots; i++) {
+            n = (long)sizeof(rec);
+            if (FSRead(ref, &n, rec) != noErr) break;
+            n = (long)kNmChars;
+            if (FSRead(ref, &n, nm) != noErr) break;
+            nm[kNmChars - 1] = 0;
+            if (nm[0] == 0) continue;
+            memcpy(gNameText[gNameCount], nm, kNmChars);
+            gNameAddr[gNameCount][0] = rec[0];
+            gNameAddr[gNameCount][1] = rec[1];
+            gNameCount++;
+        }
+    (void)FSClose(ref);
+}
+
 void BT_NamesFlushIfDirty(void)
 {
     FSSpec spec, tmp;
