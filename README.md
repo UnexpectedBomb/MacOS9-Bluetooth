@@ -138,8 +138,8 @@ error and no other symptom.
   as disconnected while it works.
 - A program that was already playing when headphones connect for the first time has to be
   reopened to play on them. Mac OS says the same when an output is chosen by hand.
-- **Not tested with sound:** sleep and wake, the Mac calling back headphones that were out of
-  range, headphones running out of battery, headphones with a keyboard or mouse and a gamepad all in use, any headphones but
+- **Not tested with sound:** sleep and wake, using the mouse while the Mac calls back headphones
+  that were out of range, headphones running out of battery, headphones with a keyboard or mouse and a gamepad all in use, any headphones but
   the P9A, the A1044 module and the DBT-120.
 
 ## Building
