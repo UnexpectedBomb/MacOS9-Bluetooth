@@ -295,7 +295,9 @@ static void WatchSound(void)
 
     gLink->present = (unsigned long)gOpen;
     /* bt_sndreg.c has something to do at task level; asked again until it is done. */
-    if (gLink->component != 0 && (!gLink->started || gLink->seen != gLink->present)) {
+    if (gLink->regMain != 0 && gLink->regErr == 0
+        && (gLink->present ? !gLink->seen
+                           : gLink->component != 0 && gLink->captured == 0)) {
         static int wait;
         if (--wait <= 0) { wait = 50; BT_DeferRequest(); }
     }

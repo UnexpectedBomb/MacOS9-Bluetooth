@@ -34,7 +34,7 @@ that Mac and on no other:
 
 | | |
 |---|---|
-| Mouse | Apple **Magic Mouse 2**: cursor, buttons and battery; scrolling is new and untested |
+| Mouse | Apple **Magic Mouse 2**: cursor, buttons and battery; scrolling with a finger |
 | Gamepad | **8BitDo SN30 Pro**, see below |
 | Headphones | **P9A**, see below |
 
@@ -47,7 +47,7 @@ own scroll bar procedure, once per line; the code is that of
 share it. A window that draws its own scroll bars instead of using the system's does not scroll.
 Mice are read by their own HID descriptor, so nothing is specific to one model.
 
-**Not tested with a Bluetooth mouse yet**, and no mouse with a wheel has been tried.
+Tested with the Magic Mouse 2 on the iBook G4. No mouse with a wheel has been tried.
 
 ## Gamepads
 
@@ -80,6 +80,10 @@ accepts. **Sound Test…** plays a tune, and its
 
 The control panel shows the battery level of headphones that tell it over the Hands-Free
 profile, which many do in steps of 10%. Calls and microphones are not supported.
+
+**Bluetooth Audio** is in the Sound control panel only while headphones or a speaker are
+connected. A program still using it when they go carries on through the speakers. A program that
+began to play on the speakers meanwhile stays on them until it is reopened.
 
 Their buttons work too: volume and mute as on a keyboard, and play, pause, next and previous in
 iTunes while it is running. Many headphones change their volume by themselves and never tell.

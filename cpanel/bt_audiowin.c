@@ -123,7 +123,7 @@ static const char *const kCodes[] = {
     "send refused", "cannot send this format", "Mac's sound", "no answer",
     "out of range", "hands-free service", "hands-free channel", "hands-free AT+", "battery",
     "buttons channel", "button", "to iTunes",
-    "touch", "scroll"
+    "touch", "scroll", "output"
 };
 
 static OSErr Put(short ref, const char *s)
@@ -176,8 +176,8 @@ static Boolean SaveLog(void)
                     k->speakers, k->spkOpens, k->spkErr, k->spkBuffers, k->spkLost,
                     k->component, k->regStep, k->regErr, k->regMain, (unsigned long)k);
             if (e == noErr) e = Put(ref, s);
-            sprintf(s, "choice: started %lu, seen %lu, wanted %lu, chosen %08lX, error %lX, speakers "
-                       "%08lX, patch %08lX, patched %lu, asked %lu\r\r", k->started, k->seen, k->wanted, k->chosen,
+            sprintf(s, "choice: seen %lu, chosen %08lX, error %lX, speakers "
+                       "%08lX, patch %08lX, patched %lu, asked %lu\r\r", k->seen, k->chosen,
                     k->setErr, k->speakerDev, k->patch, k->patched, k->asked);
             if (e == noErr) e = Put(ref, s);
         }
