@@ -22,6 +22,8 @@ for t in test_*.c; do
     # The SBC encoder is BTstack's: quiet (-w), and it relies on integers wrapping.
     more=
     [ "$name" = test_avstream ] && more="-w -fwrapv -I$SBC/include ../src/bt_avstream.c $(echo $SBC/srce/*.c)"
+    BTS=../vendor/btstack
+    [ "$name" = test_avreconnect ] && more="-w -I../src -I$BTS/src -I$BTS/3rd-party/bluedroid/encoder/include ../src/bt_avstream.c -fwrapv $(echo $SBC/srce/*.c)"
     if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c ../src/bt_padmap.c $more 2>"$OUT/$name.cc"; then
         echo "=== $name: COMPILE FAILED"
         cat "$OUT/$name.cc"

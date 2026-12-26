@@ -56,8 +56,9 @@ everything that plays through the Sound Manager. It is chosen by itself when the
 connect.
 
 When they are switched off, the sound moves to the Mac's own output, and back when they
-return, without reopening the program that plays. The Sound control panel shows where the
-sound goes, but reads it only when it opens or changes tabs.
+return, without reopening the program that plays. If they were out of range, the Mac calls
+them back for about two and a half minutes; after that, switch them off and on. The Sound
+control panel shows where the sound goes, but reads it only when it opens or changes tabs.
 
 Any A2DP device should do: sound goes as SBC at 44.1 kHz, in the best quality the device
 accepts. **Sound Test…** plays a tune, and its
@@ -137,8 +138,8 @@ error and no other symptom.
   as disconnected while it works.
 - A program that was already playing when headphones connect for the first time has to be
   reopened to play on them. Mac OS says the same when an output is chosen by hand.
-- **Not tested with sound:** sleep and wake, headphones going out of range or running out of
-  battery, headphones with a keyboard or mouse and a gamepad all in use, any headphones but
+- **Not tested with sound:** sleep and wake, the Mac calling back headphones that were out of
+  range, headphones running out of battery, headphones with a keyboard or mouse and a gamepad all in use, any headphones but
   the P9A, the A1044 module and the DBT-120.
 
 ## Building

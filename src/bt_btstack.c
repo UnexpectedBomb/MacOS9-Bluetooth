@@ -3320,6 +3320,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
                       hci_event_disconnection_complete_get_reason(packet);
         gDiscHandle = (unsigned long)
                       hci_event_disconnection_complete_get_connection_handle(packet);
+        BT_AvLinkDown(gDiscHandle, (unsigned char)gDiscReason);
         /* ★ Let the ACL reader park. With no link there is nothing to receive, and
          * run 51 measured what polling an idle bulk-IN pipe costs on this stack:
          * 286 refused re-arms and 285 required stall clears, per session, at
@@ -5470,9 +5471,12 @@ int BT_ConnHandleForAddr(unsigned long hi, unsigned long lo)
     return (int)c->con_handle;
 }
 
+int BT_ScanOrPairing(void) { return gInqState == 1 || gArmed != 0; }
+
 int BT_DisconnectByAddr(unsigned long hi, unsigned long lo)
 {
     int h = BT_ConnHandleForAddr(hi, lo);
+    BT_AvForget(hi, lo);
     if (h == 0) return 0;
     gDiscReqs++;
     gDiscRc = 0x100UL | (unsigned long)(gap_disconnect((hci_con_handle_t)h) & 0xFF);

@@ -32,6 +32,12 @@
 #define kRetryMs         2500UL
 #define kMaxTries        3          /* each may page for 5 s, which deafens AirPort */
 
+/* Out of range: the waits before each call to the device, those of BlueZ (Linux), which also
+ * does this only when a link is lost and not when either end closes it. */
+static const unsigned char kBackSecs[] = { 1, 2, 4, 8, 16, 32, 64 };
+#define kBackTries  ((int)sizeof kBackSecs)
+#define kNoHandle   0xFFFFUL
+
 static BTAudioShare  gSh = { BT_AVSHARE_MAGIC, BT_AVSHARE_VERS };
 static BTAvStream    gStream;
 static BTAvFormat    gFmt;
@@ -42,6 +48,9 @@ static const unsigned char kCaps[4] = { 0x2B, 0xFF, 2, 53 };
 
 static btstack_timer_source_t gTimer;
 static int           gTimerOn, gTries;
+static int           gBack;                 /* calling it back: the next wait, from 1; 0 = no */
+static unsigned long gHandle = kNoHandle;   /* the link of the last open sound channel */
+static unsigned long gSigHandle = kNoHandle;    /* and of the control channel */
 static bd_addr_t     gAddr;
 static uint16_t      gCid;                  /* 0 = no control channel */
 static uint8_t       gSeid;
@@ -94,16 +103,29 @@ static void ConnectIn(unsigned long ms)
     btstack_run_loop_set_timer(&gTimer, ms);
     btstack_run_loop_add_timer(&gTimer);
     gTimerOn = 1;
-    if (gSh.state == kAvIdle) gSh.state = kAvWaiting;
+    /* Between calls to a lost device the state stays idle: another may connect, or the tune play. */
+    if (gSh.state == kAvIdle && !gBack) gSh.state = kAvWaiting;
+}
+
+static void GiveUp(void)
+{
+    Log(kAvLogGiveUp, (unsigned long)gTries);
+    gBack = 0;
+    gWantTune = 0;
+    gSh.state = kAvIdle;
 }
 
 static void Failed(void)
 {
     if (gOpen) return;
+    if (gBack) {
+        if (gBack >= kBackTries) { GiveUp(); return; }
+        gSh.state = kAvIdle;
+        ConnectIn(kBackSecs[gBack++] * 1000UL);
+        return;
+    }
     if (gTries < kMaxTries) { gSh.state = kAvWaiting; ConnectIn(kRetryMs); return; }
-    Log(kAvLogGiveUp, (unsigned long)gTries);
-    gWantTune = 0;
-    gSh.state = kAvIdle;
+    GiveUp();
 }
 
 static void Connect(btstack_timer_source_t *ts)
@@ -111,7 +133,9 @@ static void Connect(btstack_timer_source_t *ts)
     uint16_t cid = 0;
     uint8_t  rc;
     if (ts != NULL) gTimerOn = 0;
-    if (gOpen || hci_get_state() != HCI_STATE_WORKING) return;
+    if (gOpen || hci_get_state() != HCI_STATE_WORKING) { gBack = 0; return; }
+    /* Paging would get in the way of a scan or a pairing: this turn is skipped. */
+    if (gBack && BT_ScanOrPairing()) { Failed(); return; }
     gTries++;
     gSh.state = kAvConnecting;
     rc = a2dp_source_establish_stream(gAddr, &cid);
@@ -123,6 +147,7 @@ static void Connect(btstack_timer_source_t *ts)
 void BT_AvAfterPairing(const unsigned char *a)
 {
     if (gOpen) return;
+    gBack = 0;
     SetDevice(a);
     Log(kAvLogAsked, 3);
     gTries = 0;
@@ -133,10 +158,32 @@ void BT_AvLinkUp(const unsigned char *a)
 {
     /* One device at a time; and our own attempts bring links up too. */
     if (gSh.state != kAvIdle) return;
+    if (memcmp(a, gAddr, sizeof gAddr) != 0) gBack = 0;     /* else go on if this link fails */
     SetDevice(a);
     Log(kAvLogAsked, 4);
     gTries = kMaxTries - 1;             /* it is here: one try */
     ConnectIn(kAfterLinkMs);
+}
+
+void BT_AvLinkDown(unsigned long handle, unsigned char reason)
+{
+    if (handle != gHandle) return;
+    gHandle = kNoHandle;
+    if (reason != ERROR_CODE_CONNECTION_TIMEOUT) return;    /* somebody closed it */
+    Log(kAvLogLinkLost, reason);
+    gTries = 0;
+    gBack  = 1;
+    ConnectIn(kBackSecs[0] * 1000UL);
+}
+
+void BT_AvForget(unsigned long hi, unsigned long lo)
+{
+    if (hi != gSh.hi || lo != gSh.lo) return;
+    gHandle = kNoHandle;
+    if (!gBack) return;
+    TimerOff();
+    gBack  = 0;
+    gTries = kMaxTries;                 /* a call under way is the last */
 }
 
 /* ---- playing ---- */
@@ -338,6 +385,7 @@ unsigned long BT_AvTest(unsigned long hi, unsigned long lo)
     }
     if (gSh.state >= kAvConnecting && memcmp(a, gAddr, sizeof a) == 0) return 0;
     if (gSh.state >= kAvConnecting) { gWantTune = 0; return 1; }
+    gBack = 0;
     SetDevice(a);
     gTries = 0;
     TimerOff();
@@ -349,6 +397,7 @@ unsigned long BT_AvStop(void)
 {
     Log(kAvLogAsked, 2);
     gWantTune = 0;
+    if (gBack) return 0;                /* only the tune was to stop */
     if (gSh.state == kAvPlaying && !gLive) Finish();
     else if (gSh.state == kAvWaiting) { TimerOff(); gSh.state = kAvIdle; }
     /* sdp_client has no timeout: this is the way out of a device that went silent. */
@@ -394,6 +443,7 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
          * cannot carry music; and sniff mode would starve it. */
         {
             unsigned long h = a2dp_subevent_signaling_connection_established_get_con_handle(p);
+            gSigHandle = h;
             BT_LinkCmdEnqueue(kLinkCmdBigPackets, h);
             BT_LinkCmdEnqueue(kLinkCmdNoSniff, h);
         }
@@ -440,8 +490,9 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
         if (st != ERROR_CODE_SUCCESS) { Failed(); break; }
         gCid  = a2dp_subevent_stream_established_get_a2dp_cid(p);
         gSeid = a2dp_subevent_stream_established_get_local_seid(p);
+        gHandle = gSigHandle;
         gOpen = 1;
-        gTries = 0;
+        gTries = gBack = 0;
         gSh.state = kAvOpen;
         if (gWantTune) StartStream();
         break;

@@ -7,11 +7,14 @@ void  BT_AvLinkSound(void *link);                           /* a BTSoundLink, or
 void  BT_AvInit(void);                                      /* after l2cap and sdp_client */
 void  BT_AvAfterPairing(const unsigned char *addr6);
 void  BT_AvLinkUp(const unsigned char *addr6);              /* an audio device's link came up */
+void  BT_AvLinkDown(unsigned long handle, unsigned char reason);
+void  BT_AvForget(unsigned long hi, unsigned long lo);      /* do not call it back */
 unsigned long BT_AvTest(unsigned long hi, unsigned long lo);
 unsigned long BT_AvStop(void);
 void  BT_AvGone(void);                                      /* the adapter or the driver goes */
 int   BT_AvPlaying(void);
 void  BT_AvTick(void);                                      /* every 10 ms */
 void *BT_AvShareGet(void);
+int   BT_ScanOrPairing(void);                               /* bt_btstack.c's */
 
 #endif

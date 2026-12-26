@@ -120,7 +120,8 @@ static const char *const kCodes[] = {
     "-", "asked", "connect", "control channel", "SBC it takes", "other codec", "format agreed",
     "sound channel", "payload/frames", "start", "started", "suspended", "stopped",
     "sound channel closed", "control channel closed", "rejected", "tune ended", "gave up",
-    "send refused", "cannot send this format", "Mac's sound", "no answer"
+    "send refused", "cannot send this format", "Mac's sound", "no answer",
+    "out of range"
 };
 
 static OSErr Put(short ref, const char *s)
