@@ -121,7 +121,7 @@ static const char *const kCodes[] = {
     "sound channel", "payload/frames", "start", "started", "suspended", "stopped",
     "sound channel closed", "control channel closed", "rejected", "tune ended", "gave up",
     "send refused", "cannot send this format", "Mac's sound", "no answer",
-    "out of range"
+    "out of range", "hands-free service", "hands-free channel", "hands-free AT+", "battery"
 };
 
 static OSErr Put(short ref, const char *s)

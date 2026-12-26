@@ -40,7 +40,11 @@ enum {
     kAvLogNotStarted,       /* the format cannot be sent */
     kAvLogLive,             /* 1 the Mac's sound begins, 0 it paused */
     kAvLogNoAnswer,         /* the state it was in */
-    kAvLogLinkLost          /* the HCI reason; the driver calls the device back */
+    kAvLogLinkLost,         /* the HCI reason; the driver calls the device back */
+    kAvLogHfService,        /* the Hands-Free service: SDP status << 8 | its channel, 0 = none */
+    kAvLogHfChannel,        /* status; 0x100 closed */
+    kAvLogHfCommand,        /* the first four letters after AT+ */
+    kAvLogBattery           /* percent */
 };
 
 typedef struct {

@@ -24,6 +24,7 @@
 #include "bt_avstream.h"
 #include "bt_sndlink.h"
 #include "bt_defer.h"
+#include "bt_handsfree.h"
 
 /* Pairing ends with BTstack dropping the link, and a device that calls us needs a moment to
  * open its own channel first. */
@@ -77,6 +78,7 @@ static void Log(unsigned long code, unsigned long value)
     gSh.logCount++;
 }
 
+void  BT_AvLog(unsigned long code, unsigned long value) { Log(code, value); }
 void *BT_AvShareGet(void) { return &gSh; }
 int   BT_AvPlaying(void)  { return gSh.state == kAvStarting || gSh.state == kAvPlaying; }
 
@@ -414,6 +416,7 @@ unsigned long BT_AvStop(void)
 
 static void Closed(void)
 {
+    BT_HfStop();
     gOpen = gStreaming = gAsked = 0;
     gWantTune = gWantLive = gLive = 0;
     gStartMs = gPauseMs = gHoldMs = 0;
@@ -494,6 +497,7 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
         gOpen = 1;
         gTries = gBack = 0;
         gSh.state = kAvOpen;
+        BT_HfStart(gAddr);
         if (gWantTune) StartStream();
         break;
     }
@@ -555,6 +559,7 @@ static void Handler(uint8_t type, uint16_t ch, uint8_t *p, uint16_t size)
 void BT_AvInit(void)
 {
     avdtp_stream_endpoint_t *ep;
+    BT_HfInit();
     a2dp_source_init();
     a2dp_source_register_packet_handler(&Handler);
     ep = a2dp_source_create_stream_endpoint(AVDTP_AUDIO, AVDTP_CODEC_SBC, kCaps, sizeof kCaps,

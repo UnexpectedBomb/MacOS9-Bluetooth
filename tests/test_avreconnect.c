@@ -14,6 +14,9 @@ unsigned long hal_time_ms(void) { return now; }
 unsigned long BT_AvMicros(void) { return 0; }
 int  BT_ScanOrPairing(void) { return busy; }
 void BT_DeferRequest(void) {}
+void BT_HfInit(void) {}
+void BT_HfStart(const unsigned char *a) { (void)a; }
+void BT_HfStop(void) {}
 void BT_LinkCmdEnqueue(unsigned char c, unsigned long h) { (void)c; (void)h; }
 HCI_STATE hci_get_state(void) { return HCI_STATE_WORKING; }
 uint16_t little_endian_read_16(const uint8_t *b, int at) { return (uint16_t)(b[at] | (b[at + 1] << 8)); }
