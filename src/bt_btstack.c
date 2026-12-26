@@ -772,7 +772,7 @@ unsigned long gBlockDrops;    /* reconnections refused because of it */
 /* ⚠ Up here, not next to the registry it belongs to: BT_SampleLiveConns below
  * needs it, and that function comes first in this file. */
 #define kHidDevSlots 2
-#define kLiveSlots 2
+#define kLiveSlots 4      /* as many as MAX_NR_HCI_CONNECTIONS */
 unsigned long gLiveCount, gLiveAddr[kLiveSlots][2];
 
 /* ★★★★★★ v13.0: ASK THE DEVICE ITS OWN NAME.
@@ -845,6 +845,19 @@ void BT_RequestNameIfUnknown(unsigned long hi, unsigned long lo)
 /* Defined with the registry, far below; BT_SampleLiveConns needs it here. */
 static int HidDevAddrAt(short i, unsigned long *hi, unsigned long *lo);
 
+/* Once each: a device can be an open channel, the last peer and a pager at the same time. */
+static void AddLive(unsigned long hi, unsigned long lo)
+{
+    unsigned long j;
+    if ((hi == 0 && lo == 0) || gLiveCount >= kLiveSlots) return;
+    for (j = 0; j < gLiveCount; j++)
+        if (gLiveAddr[j][0] == hi && gLiveAddr[j][1] == lo) return;
+    if (BT_ConnHandleForAddr(hi, lo) == 0) return;
+    gLiveAddr[gLiveCount][0] = hi;
+    gLiveAddr[gLiveCount][1] = lo;
+    gLiveCount++;
+}
+
 void BT_SampleLiveConns(void)
 {
     unsigned int i;
@@ -869,39 +882,13 @@ void BT_SampleLiveConns(void)
      * own connection list rather than trusted as a shadow, same as the others. */
     {
         short r;
-        for (r = 0; r < kHidDevSlots && gLiveCount < kLiveSlots; r++) {
+        for (r = 0; r < kHidDevSlots; r++) {
             unsigned long hi, lo;
-            unsigned int j; int dup = 0;
-            if (!HidDevAddrAt(r, &hi, &lo)) continue;
-            for (j = 0; j < gLiveCount; j++)
-                if (gLiveAddr[j][0] == hi && gLiveAddr[j][1] == lo) { dup = 1; break; }
-            if (dup) continue;
-            if (BT_ConnHandleForAddr(hi, lo) == 0) continue;
-            gLiveAddr[gLiveCount][0] = hi;
-            gLiveAddr[gLiveCount][1] = lo;
-            gLiveCount++;
+            if (HidDevAddrAt(r, &hi, &lo)) AddLive(hi, lo);
         }
     }
-    if (gConnPeerHi || gConnPeerLo) {
-        if (BT_ConnHandleForAddr(gConnPeerHi, gConnPeerLo) != 0
-            && gLiveCount < kLiveSlots) {
-            gLiveAddr[gLiveCount][0] = gConnPeerHi;
-            gLiveAddr[gLiveCount][1] = gConnPeerLo;
-            gLiveCount++;
-        }
-    }
-    for (i = 0; i < gPagedCount && i < kPagedSlots && gLiveCount < kLiveSlots; i++) {
-        unsigned long hi = gPagedAddr[i][0], lo = gPagedAddr[i][1];
-        unsigned int j; int dup = 0;
-        if (hi == 0 && lo == 0) continue;
-        for (j = 0; j < gLiveCount; j++)
-            if (gLiveAddr[j][0] == hi && gLiveAddr[j][1] == lo) { dup = 1; break; }
-        if (dup) continue;
-        if (BT_ConnHandleForAddr(hi, lo) == 0) continue;
-        gLiveAddr[gLiveCount][0] = hi;
-        gLiveAddr[gLiveCount][1] = lo;
-        gLiveCount++;
-    }
+    AddLive(gConnPeerHi, gConnPeerLo);
+    for (i = 0; i < gPagedCount && i < kPagedSlots; i++) AddLive(gPagedAddr[i][0], gPagedAddr[i][1]);
 }
 
 void BT_SetBlocked(unsigned long hi, unsigned long lo, int on)
@@ -1349,6 +1336,20 @@ unsigned long gSecReqs;
  * only assigns a few fields and calls gap_pairing_set_state_and_run. No allocation,
  * no File Manager, no blocking -- the same shape as the gap_ssp_* and
  * gap_request_security_level calls this handler already makes. */
+
+/* What headphones and gamepads, which nobody can type on, have as a fixed passkey. One that
+ * is refused makes way for the next, at the next pairing. Literals: see above. */
+static const char *const kFixedPins[] = { kBTLegacyPin, "1234", "1111", "8888" };
+static unsigned long gPinDevHi, gPinDevLo;      /* whose turn it is */
+static int           gPinTurn, gPinWaits;       /* gPinWaits: answered, no verdict yet */
+
+/* 0x05: the two sides had different passkeys. Any other end says nothing about it. */
+static void PinVerdict(unsigned char status)
+{
+    if (gPinWaits && status == ERROR_CODE_AUTHENTICATION_FAILURE)
+        gPinTurn = (gPinTurn + 1) % (int)(sizeof kFixedPins / sizeof kFixedPins[0]);
+    gPinWaits = 0;
+}
 
 unsigned long gPinAnswered;   /* PIN requests we actually answered              */
 unsigned long gPinRespRc;     /* 0x100 | gap_pin_code_response return           */
@@ -2906,8 +2907,18 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         /* ⚠ Answer EVERY request. No latching guard: a device may ask more than once
          * in one pairing, and refusing the second ask would be the shape of bug
          * [[feedback_guards_must_not_latch]] warns about. Counted instead. */
-        gPinRespRc = 0x100UL | (unsigned long)
-                     (gap_pin_code_response(paddr, kBTLegacyPin) & 0xFF);
+        {
+            const char   *pin = kBTLegacyPin;
+            unsigned long cod = CodForAddr(paddr);
+            if (BT_CodIsAudio(cod) || CodIsPad(cod)) {
+                if (gPinDevHi != gPinAddrHi || gPinDevLo != gPinAddrLo) gPinTurn = 0;
+                gPinDevHi = gPinAddrHi;
+                gPinDevLo = gPinAddrLo;
+                pin = kFixedPins[gPinTurn];
+                gPinWaits = 1;
+            }
+            gPinRespRc = 0x100UL | (unsigned long)(gap_pin_code_response(paddr, pin) & 0xFF);
+        }
         gPinAnswered++;
         BT_StackPoll((unsigned long)hci_get_state());
         break;
@@ -3080,6 +3091,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
      * attempts is itself the finding: nothing re-paired, so the controller was
      * expected to use a key it already holds. */
     case HCI_EVENT_LINK_KEY_NOTIFICATION:
+        gPinWaits = 0;
         gLkNotifs++;
 #if kHidOutgoingConnect
         /* ★★★★★★ A NEW BOND EXISTS, AND THIS IS THE EVENT THAT SAYS SO ON THIS STACK.
@@ -3241,6 +3253,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
          * this row as NOT RECEIVED and looked like a failure. Kept because the A1016
          * keyboard may well use the legacy flow at M3; read it together with
          * SIMPLE_PAIRING_COMPLETE below, never on its own. */
+        PinVerdict(hci_event_authentication_complete_get_status(packet));
         gAuthComps++;                /* v6.6: the COUNT, so 8 attempts are visible */
         gAuthComplete = 0x100UL | (unsigned long)
                         hci_event_authentication_complete_get_status(packet);
@@ -3321,6 +3334,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         gDiscHandle = (unsigned long)
                       hci_event_disconnection_complete_get_connection_handle(packet);
         BT_AvLinkDown(gDiscHandle, (unsigned char)gDiscReason);
+        PinVerdict((unsigned char)gDiscReason);
         /* ★ Let the ACL reader park. With no link there is nothing to receive, and
          * run 51 measured what polling an idle bulk-IN pipe costs on this stack:
          * 286 refused re-arms and 285 required stall clears, per session, at

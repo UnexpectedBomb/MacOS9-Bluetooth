@@ -67,7 +67,7 @@
  * check-block-words.py fails the build if this drifts from src/bt_probe.c. */
 #define kWIfaceVIDPID 155
 #define kWStkPump  65          /* BTstack run-loop iterations                    */
-#define kWEnd        837   /* ⚠ MUST track src/bt_probe.c -- CMake fails the build if not */
+#define kWEnd        841   /* ⚠ MUST track src/bt_probe.c -- CMake fails the build if not */
 
 /* ---- M6: the scan channel. ⚠⚠ THESE MUST MATCH src/bt_probe.c EXACTLY ---------
  * The panel is a separately built binary, so a disagreement here is not a compile
@@ -129,6 +129,8 @@
 #define kWBlockActive   666
 #define kWLiveCount     668
 #define kWLiveA0Hi      669
+#define kWLiveA2Hi      837   /* the third and fourth */
+#define kLiveMax        4
 #define kWNameCount     675
 #define kWNameBase      676
 #define kWConnPeerHi    311
@@ -1669,6 +1671,17 @@ static short BondLevel(unsigned long hi, unsigned long lo)
 #define kBatFmtVer  2UL
 #define kBatRows    8
 
+/* The k-th connected device's two address words in the driver's block. */
+static short LiveWord(short k) { return (short)(k < 2 ? kWLiveA0Hi + k * 2 : kWLiveA2Hi + (k - 2) * 2); }
+
+static Boolean IsLive(unsigned long hi, unsigned long lo)
+{
+    short k;
+    for (k = 0; gBlock != NULL && k < (short)gBlock[kWLiveCount] && k < kLiveMax; k++)
+        if (gBlock[LiveWord(k)] == hi && gBlock[LiveWord(k) + 1] == lo) return true;
+    return false;
+}
+
 static unsigned long gBatHi[kBatRows], gBatLo[kBatRows];
 static short         gBatPct[kBatRows];
 static short         gBatRows;
@@ -2492,16 +2505,14 @@ static const char *CellText(short row, short col, char *scratch)
          * The driver publishes the live connections (verified against BTstack's own
          * list, not a shadow), so the panel can finally distinguish all four. */
         {
-            short k;
-            for (k = 0; gBlock != NULL && k < (short)gBlock[kWLiveCount] && k < 2; k++) {
+            {
                 /* ⚠⚠ BRACES, AND THE COMPILER CAUGHT THEIR ABSENCE. This `if` was
                  * braceless and I added a SECOND statement under it, so the final
                  * return sat OUTSIDE the address test: the moment the live list held
                  * any entry at all, EVERY row would have returned "Connected" whether
                  * it matched or not. -Wmisleading-indentation is exactly the warning
                  * for that, and it was in the build output I nearly skimmed past. */
-                if (gBlock[kWLiveA0Hi + k * 2]     == gRow[row].addrHi
-                 && gBlock[kWLiveA0Hi + k * 2 + 1] == gRow[row].addrLo) {
+                if (IsLive(gRow[row].addrHi, gRow[row].addrLo)) {
                     /* ★★★★★★ "Connected" WAS OVERCLAIMING, and the user caught it by
                      * asking what the statuses mean: the keyboard read "Connected"
                      * while it was blinking its pairing light and typing nothing.
@@ -2935,7 +2946,7 @@ static unsigned long gLastScanState = 0xFFFFFFFFUL;
  * least one and it cannot alias -- unlike an XOR of addresses, which can. It is a
  * change signal only; HidChannelOpen() is what interprets the values. */
 static short         gLastLiveCount = -1;
-static unsigned long gLastLive[4]   = { 0, 0, 0, 0 };
+static unsigned long gLastLive[kLiveMax * 2];
 static unsigned long gLastHidEpoch  = 0xFFFFFFFFUL;
 /* ⚠ kWBlockActive/Hi/Lo: the refusal RowStatus reports as "Disconnected by you". Left
  * out of the first version of this poll, which is why Connect looked like a dead
@@ -3135,8 +3146,9 @@ static Boolean PollScan(void)
      * was missing and what it cost: Disconnect appearing to do nothing. */
     {
         short         lc  = (short)gBlock[kWLiveCount];
-        unsigned long a0h = gBlock[kWLiveA0Hi + 0], a0l = gBlock[kWLiveA0Hi + 1];
-        unsigned long a1h = gBlock[kWLiveA0Hi + 2], a1l = gBlock[kWLiveA0Hi + 3];
+        unsigned long live[kLiveMax * 2];
+        Boolean       moved = false;
+        short         k;
         unsigned long ep  = gBlock[kWBhOpened]  + gBlock[kWBhClosed]
                           + gBlock[kWHidOpened] + gBlock[kWHidClosed];
         /* ★★★★★ AND THE BLOCK STATE, WHICH IS WHY "Connect" LOOKED DEAD.
@@ -3152,28 +3164,27 @@ static Boolean PollScan(void)
          * judgement call: it is the set of block words that function reads. */
         unsigned long bka = gBlock[kWBlockActive];
         unsigned long bkh = gBlock[kWBlockHi], bkl = gBlock[kWBlockLo];
-        if (lc  != gLastLiveCount || ep  != gLastHidEpoch ||
-            a0h != gLastLive[0]   || a0l != gLastLive[1]  ||
-            a1h != gLastLive[2]   || a1l != gLastLive[3]  ||
+        for (k = 0; k < kLiveMax * 2; k++) {
+            live[k] = gBlock[LiveWord((short)(k / 2)) + (k & 1)];
+            if (live[k] != gLastLive[k]) moved = true;
+        }
+        if (lc > kLiveMax) lc = kLiveMax;
+        if (lc  != gLastLiveCount || ep  != gLastHidEpoch || moved ||
             bka != gLastBlock[0]  || bkh != gLastBlock[1] ||
             bkl != gLastBlock[2]) {
             gLastLiveCount = lc;
-            gLastLive[0] = a0h; gLastLive[1] = a0l;
-            gLastLive[2] = a1h; gLastLive[3] = a1l;
+            for (k = 0; k < kLiveMax * 2; k++) gLastLive[k] = live[k];
             gLastBlock[0] = bka; gLastBlock[1] = bkh; gLastBlock[2] = bkl;
             gLastHidEpoch = ep;
             /* ⚠ A CONNECTED DEVICE IS NEVER HIDDEN. See UnhideAddr. */
-            if (lc > 0) UnhideAddr(a0h, a0l);
-            if (lc > 1) UnhideAddr(a1h, a1l);
+            for (k = 0; k < lc; k++) UnhideAddr(live[k * 2], live[k * 2 + 1]);
             /* ⚠⚠ AND THE WAIT ENDS WHEN THE DEVICE ARRIVES, not when the clock runs
              * out. RowStatus checks the live set first, so the row would read
              * "Connected" either way -- but leaving gWaiting set means a device that
              * connects and then drops inside the 30 seconds falls back to "Waiting for
              * device" instead of the truth. A transient must end on its success
              * condition, not only on its deadline. */
-            if (gWaiting && ((lc > 0 && a0h == gWaitHi && a0l == gWaitLo) ||
-                             (lc > 1 && a1h == gWaitHi && a1l == gWaitLo)))
-                gWaiting = false;
+            if (gWaiting && IsLive(gWaitHi, gWaitLo)) gWaiting = false;
             /* ⚠ RefreshList ALONE, and NOT MergeBonded -- checked rather than assumed.
              * The first version of this called MergeBonded too, with a comment claiming
              * the live set was a row source. It is not: MergeBonded builds gRow from the
@@ -3985,10 +3996,7 @@ static void SyncButtons(void)
                 && gBlock[kWBlockHi] == gRow[gSelRow].addrHi
                 && gBlock[kWBlockLo] == gRow[gSelRow].addrLo)
                 pairable = false;                       /* refusing it, and it cannot */
-            for (k = 0; k < (short)gBlock[kWLiveCount] && k < 2; k++)
-                if (gBlock[kWLiveA0Hi + k * 2]     == gRow[gSelRow].addrHi
-                 && gBlock[kWLiveA0Hi + k * 2 + 1] == gRow[gSelRow].addrLo)
-                    { live = true; break; }
+            live = IsLive(gRow[gSelRow].addrHi, gRow[gSelRow].addrLo);
             /* a1044pair2: per device. With the global flag, a paired keyboard whose own
              * channel never opened had Pair greyed because the MOUSE was working. "Working"
              * is judged the way the status column judges it: an input device by its own
@@ -4026,13 +4034,7 @@ static void SyncButtons(void)
          * own list, and the button follows those. */
         Boolean liveHere = false;
         if (gBlock != NULL && gSelRow >= 0 && gSelRow < gRowCount) {
-            short k;
-            for (k = 0; k < (short)gBlock[kWLiveCount] && k < 2; k++) {
-                if (gBlock[kWLiveA0Hi + k * 2]     == gRow[gSelRow].addrHi
-                 && gBlock[kWLiveA0Hi + k * 2 + 1] == gRow[gSelRow].addrLo) {
-                    liveHere = true; break;
-                }
-            }
+            liveHere = IsLive(gRow[gSelRow].addrHi, gRow[gSelRow].addrLo);
         }
         Str255 t;
         if (blocked) PStr(t, "Connect"); else PStr(t, "Disconnect");
@@ -7251,8 +7253,8 @@ int main(void)
                             if (BT_CodIsAudio(gRow[gSelRow].cod)) {
                                 PStr(msg, "Pair with this sound device?");
                                 PStr(expl, "Put it in pairing mode, then click OK. There is nothing "
-                                           "to type: its passkey must be 0000, as it is on "
-                                           "nearly all headphones and speakers.");
+                                           "to type. If it does not pair, try again: each "
+                                           "time another common passkey is used, 0000 first.");
                             }
                             p.movable       = false;
                             p.helpButton    = false;

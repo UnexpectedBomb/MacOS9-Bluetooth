@@ -721,7 +721,7 @@ enum {
     kWWakeOpt = 798, kWWakeReqs = 799, kWWakeReqRc = 800, kWWakeStatus = 801,
     kWWakeAfterWake = 802, kWWakeSleeps = 803, kWWakeWakes = 804,
     kWWakeRing0 = 805, kWWakeRingEnd = 836,
-    kWEnd = 837
+    kWEnd = 841         /* 837-840: two more live addresses, panel only */
 };
 #define kWakeRecSlots 8          /* ⚠ MUST match src/bt_pump.h: 8 sleeps x 4 words */
 #define kPagedSlots 4

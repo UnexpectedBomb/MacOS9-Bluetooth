@@ -1950,7 +1950,10 @@ enum {
     kWWakeRing0         = 805,       /* 8 sleeps x 4 words, slot = (sleep - 1) % 8; see    */
     kWWakeRingEnd       = 836,       /* BT_WakeRecPacket for the layout                    */
 
-    kWEnd = 837,                     /* 'ENDS' */
+    kWLiveA2Hi          = 837,       /* the live list goes on: two more {hi, lo}        */
+    kWLiveA3Lo          = 840,
+
+    kWEnd = 841,                     /* 'ENDS' */
 
     /* ⚠⚠⚠ DERIVED, NEVER TYPED. THIS WAS A SYSTEM HEAP SCRIBBLER IN 14.6.
      *
@@ -2039,7 +2042,7 @@ BT_ASSERT(bt_disc_below_end,    kWDiscRc < kWEnd);
 BT_ASSERT(bt_linkup_below_end,  kWLinkUp < kWEnd);
 BT_ASSERT(bt_forgot_below_end,  kWPagedForgot < kWEnd);
 BT_ASSERT(bt_block_below_end,   kWBlockDrops < kWEnd);
-BT_ASSERT(bt_live_below_end,    kWLiveA1Lo < kWEnd);
+BT_ASSERT(bt_live_below_end,    kWLiveA3Lo < kWEnd);
 BT_ASSERT(bt_name_below_end,    kWNameBase + 2 * 8 - 1 < kWEnd);
 BT_ASSERT(bt_inqrec_below_end,  kWInqRecovered < kWEnd);
 BT_ASSERT(bt_paged_below_end,  kWPagedEnd < kWEnd);
@@ -3678,6 +3681,10 @@ void BT_StackPoll(unsigned long state)
         Note(kWLiveA0Lo,         gLiveAddr[0][1]);
         Note(kWLiveA1Hi,         gLiveAddr[1][0]);
         Note(kWLiveA1Lo,         gLiveAddr[1][1]);
+        Note(kWLiveA2Hi,         gLiveAddr[2][0]);
+        Note(kWLiveA2Hi + 1,     gLiveAddr[2][1]);
+        Note(kWLiveA2Hi + 2,     gLiveAddr[3][0]);
+        Note(kWLiveA3Lo,         gLiveAddr[3][1]);
         Note(kWNameReqs,         gNameReqs);
         Note(kWNameOks,          gNameOks);
         Note(kWNameCount,        gNameCount);

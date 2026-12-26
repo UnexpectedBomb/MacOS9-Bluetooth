@@ -813,7 +813,7 @@ extern unsigned long gBlockHi, gBlockLo, gBlockActive, gBlockDrops;
 /* v12.9: live connections as a LIST, because one peer global is not one. */
 int  BT_ConnHandleForAddr(unsigned long hi, unsigned long lo);
 void BT_SampleLiveConns(void);
-#define kLiveSlots 2
+#define kLiveSlots 4
 extern unsigned long gLiveCount, gLiveAddr[kLiveSlots][2];
 /* v13.0: the device's OWN name, asked over a live link. See bt_btstack.c. */
 #define kNameSlots 2
