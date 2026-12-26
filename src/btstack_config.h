@@ -116,7 +116,10 @@
 /* Two HID devices and one that plays sound, and a spare link for a reconnect that overlaps
  * a teardown. The sound device takes two channels (control, sound) and an SDP query. */
 #define MAX_NR_HCI_CONNECTIONS          4
-#define MAX_NR_L2CAP_CHANNELS           10
+#define MAX_NR_L2CAP_CHANNELS           12  /* + RFCOMM, and its SDP query */
+#define MAX_NR_RFCOMM_MULTIPLEXERS      1   /* headphones telling their battery level */
+#define MAX_NR_RFCOMM_CHANNELS          1
+#define MAX_NR_RFCOMM_SERVICES          0   /* we call them, never they us */
 #define MAX_NR_L2CAP_SERVICES           3   /* + AVDTP */
 #define MAX_NR_AVDTP_CONNECTIONS        2
 #define MAX_NR_AVDTP_STREAM_ENDPOINTS   1   /* ours: SBC, source */
@@ -135,7 +138,7 @@
  *   and ProbeFinalize DO run at task level, so reading keys at init and flushing
  *   at finalize is the one available window. Note that a power cut then loses
  *   whatever was not flushed.
- * MAX_NR_RFCOMM_* / AVRCP / HFP -- not used.
+ * AVRCP / HFP -- not used; bt_handsfree.c speaks the little of HFP it needs.
  * MAX_NR_SM_LOOKUP_ENTRIES / WHITELIST / GATT -- LE only.
  */
 

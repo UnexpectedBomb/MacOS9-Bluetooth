@@ -60,6 +60,7 @@ add_library(OS9BTProbe SHARED
     # Sound: bt_avstream.c is host-tested, bt_a2dp.c is its BTstack side.
     src/bt_avstream.c
     src/bt_a2dp.c
+    src/bt_handsfree.c
     src/bt_sndreg.c
     ${CMAKE_CURRENT_BINARY_DIR}/bt_sound_code.c
     ${SBC_SOURCES}

@@ -55,7 +55,6 @@ src/classic/hid_host.c
 #                           want it, and it implies non-volatile storage we do
 #                           not have a plan for yet
 # src/classic/sdp_server.c  we are an SDP client, not a server
-# src/classic/rfcomm.c      serial profile, not HID
 # platform/embedded/*       its run loop sleeps and expects a task-level while
 #                           loop; we supply our own. See docs/M2-DESIGN.md
 
@@ -67,3 +66,7 @@ src/classic/avdtp_acceptor.c
 src/classic/avdtp_initiator.c
 src/classic/avdtp_source.c
 src/classic/avdtp_util.c
+
+# ---- RFCOMM client: headphones tell their battery level over Hands-Free ----
+src/classic/rfcomm.c
+src/classic/sdp_client_rfcomm.c

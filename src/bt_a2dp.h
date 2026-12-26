@@ -15,6 +15,7 @@ void  BT_AvGone(void);                                      /* the adapter or th
 int   BT_AvPlaying(void);
 void  BT_AvTick(void);                                      /* every 10 ms */
 void *BT_AvShareGet(void);
+void  BT_AvLog(unsigned long code, unsigned long value);    /* bt_avshare.h */
 int   BT_ScanOrPairing(void);                               /* bt_btstack.c's */
 
 #endif
