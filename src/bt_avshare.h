@@ -44,7 +44,10 @@ enum {
     kAvLogHfService,        /* the Hands-Free service: SDP status << 8 | its channel, 0 = none */
     kAvLogHfChannel,        /* status; 0x100 closed */
     kAvLogHfCommand,        /* the first four letters after AT+ */
-    kAvLogBattery           /* percent */
+    kAvLogBattery,          /* percent */
+    kAvLogRemote,           /* the buttons' channel: status; 0x100 closed */
+    kAvLogButton,           /* the AVRCP operation */
+    kAvLogPlayer            /* 1 iTunes is not running; 0x10000 | the answer of AESend */
 };
 
 typedef struct {

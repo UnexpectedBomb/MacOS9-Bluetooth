@@ -120,7 +120,7 @@
 #define MAX_NR_RFCOMM_MULTIPLEXERS      1   /* headphones telling their battery level */
 #define MAX_NR_RFCOMM_CHANNELS          1
 #define MAX_NR_RFCOMM_SERVICES          0   /* we call them, never they us */
-#define MAX_NR_L2CAP_SERVICES           3   /* + AVDTP */
+#define MAX_NR_L2CAP_SERVICES           4   /* + AVDTP, AVCTP */
 #define MAX_NR_AVDTP_CONNECTIONS        2
 #define MAX_NR_AVDTP_STREAM_ENDPOINTS   1   /* ours: SBC, source */
 #define MAX_NR_HID_HOST_CONNECTIONS     2
