@@ -76,6 +76,7 @@ FILES = ARGV or ['src/bt_probe.c', 'src/bt_hci_m1.c',
                  # it stops being safe.
                  'src/bt_bootreport.c', 'src/bt_padmap.c',
                  'src/bt_avstream.c', 'src/bt_a2dp.c',
+                 'src/bt_handsfree.c', 'src/bt_remote.c', 'src/bt_player.c',
                  # ⚠⚠ M5's INJECTOR, AND IT IS THE FILE THIS AUDIT MATTERS MOST FOR.
                  # It writes low memory and calls PostEvent / KeyTranslate / TickCount
                  # from SECONDARY INTERRUPT LEVEL. That is legal -- Apple's own OS 9 USB
@@ -132,7 +133,7 @@ ENTRIES = ['ConfigStep', 'ConfigStepAny', 'ConfigDone', 'CmdCompletion',
            # interrupt-level verdict and produce false positives.
            'bt_scan_start_sih',
            # bt_a2dp.c: BTstack's callback and its timer.
-           'Handler', 'Connect',
+           'Handler', 'Connect', 'HfHandler', 'HfBegin', 'RcHandler', 'RcCall',
            # M8: the On/Off control, same kind of root and the same reasoning. A new
            # SecondaryInterruptHandler2 MUST be added here in the commit that creates
            # it -- it is unreachable from any completion by static call graph while

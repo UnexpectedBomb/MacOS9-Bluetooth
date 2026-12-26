@@ -67,6 +67,9 @@ accepts. **Sound Test…** plays a tune, and its
 The control panel shows the battery level of headphones that tell it over the Hands-Free
 profile, which many do in steps of 10%. Calls and microphones are not supported.
 
+Their buttons work too: volume and mute as on a keyboard, and play, pause, next and previous in
+iTunes while it is running. Many headphones change their volume by themselves and never tell.
+
 ## Bluetooth adapters
 
 **The internal Apple Bluetooth module (A1044).** Install both extensions: `USBBluetoothSwitch`

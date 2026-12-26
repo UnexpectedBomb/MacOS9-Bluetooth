@@ -15,6 +15,9 @@ unsigned long BT_AvMicros(void) { return 0; }
 int  BT_ScanOrPairing(void) { return busy; }
 void BT_DeferRequest(void) {}
 void BT_HfInit(void) {}
+void BT_RcInit(void) {}
+void BT_RcStart(const unsigned char *a) { (void)a; }
+void BT_RcStop(void) {}
 void BT_HfStart(const unsigned char *a) { (void)a; }
 void BT_HfStop(void) {}
 void BT_LinkCmdEnqueue(unsigned char c, unsigned long h) { (void)c; (void)h; }
