@@ -43,6 +43,7 @@
 #include "bt_defer.h"         /* the interrupt->task trampoline (TASK-level init) */
 #include "bt_keyfile.h"       /* link key persistence   (TASK level only)        */
 #include "bt_padshare.h"
+#include "bt_scroll.h"
 #include "bt_avshare.h"
 #include "bt_a2dp.h"
 #include "bt_sndreg.h"
@@ -5380,6 +5381,7 @@ static OSStatus ProbeInitialize(USBDeviceRef device, USBDeviceDescriptorPtr pDes
     BT_LoadShowAllFlag();
     BT_LoadPadProfiles();
     BT_AvLinkSound(BT_SoundRegister());
+    BT_ScrollLoad();
     BT_LoadWakeFlag();       /* btwake1: sets gWakeAllowed and asks for the apply */
 
     /* ★★★★★★ v14.4: ASK FOR ONE TASK-LEVEL HOP, AND THIS IS WHY YOU HAD TO REBOOT TWICE
@@ -5514,6 +5516,7 @@ static OSStatus ProbeInitializeInterface(UInt32 interfaceNum,
     BT_KeyFileLoad();
     BT_NamesLoad();
     BT_AvLinkSound(BT_SoundRegister());
+    BT_ScrollLoad();
 
     InitPB(&gCfgPB, interfaceRef, ConfigStep);
     gCfgPB.usbRefcon = kConfigIface;     /* skip find/set-config/new-ref/set-iface */

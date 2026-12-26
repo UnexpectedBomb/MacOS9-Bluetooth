@@ -25,7 +25,7 @@ for t in test_*.c; do
     BTS=../vendor/btstack
     [ "$name" = test_avreconnect ] && more="-w -I../src -I$BTS/src -I$BTS/3rd-party/bluedroid/encoder/include ../src/bt_avstream.c -fwrapv $(echo $SBC/srce/*.c)"
     [ "$name" = test_handsfree -o "$name" = test_remote ] && more="-w -I../src -I$BTS/src"
-    if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c ../src/bt_padmap.c $more 2>"$OUT/$name.cc"; then
+    if ! cc -Wall -Wextra -O1 -o "$OUT/$name" "$t" ../src/bt_bootreport.c ../src/bt_hidident.c ../src/bt_padmap.c ../src/bt_wheel.c $more 2>"$OUT/$name.cc"; then
         echo "=== $name: COMPILE FAILED"
         cat "$OUT/$name.cc"
         fail=1

@@ -65,6 +65,7 @@ static void Control(BTPadMap *map, const Globals *g, unsigned long usage, unsign
         else if (u == 0x35) SetField(&map->second[0][1], g, bit);
         else if (u == 0x33) SetField(&map->second[1][0], g, bit);
         else if (u == 0x34) SetField(&map->second[1][1], g, bit);
+        else if (u == 0x38) SetField(&map->wheel, g, bit);
         else if (u == 0x39) SetField(&map->hat, g, bit);
         else if (u >= 0x90 && u <= 0x93) SetField(&map->dpad[u - 0x90], g, bit);
     } else if (page == 0x09 && u >= 1 && u <= BT_PAD_BUTTONS) {
@@ -75,7 +76,7 @@ static void Control(BTPadMap *map, const Globals *g, unsigned long usage, unsign
     }
 }
 
-int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
+static int Parse(const unsigned char *desc, unsigned short len, BTPadMap *map, int mouse)
 {
     Globals        g, stack[kMaxStack];
     IdBits         ids[kMaxIds];
@@ -89,6 +90,7 @@ int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
     NoField(&map->y);
     NoField(&map->hat);
     NoField(&map->battery);
+    NoField(&map->wheel);
     for (k = 0; k < 4; k++) NoField(&map->dpad[k]);
     for (k = 0; k < BT_PAD_BUTTONS; k++) NoField(&map->button[k]);
     map->nButtons = 0;
@@ -137,10 +139,11 @@ int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
 
         case 0xA0:                                  /* collection */
             depth++;
-            /* Joystick, gamepad or multi-axis controller. */
+            /* Mouse; or joystick, gamepad or multi-axis controller. */
             if (padDepth == 0 && u == 0x01 && nUsage > 0
-                && (usage[0] == 0x00010004UL || usage[0] == 0x00010005UL
-                    || usage[0] == 0x00010008UL))
+                && (mouse ? usage[0] == 0x00010002UL
+                          : usage[0] == 0x00010004UL || usage[0] == 0x00010005UL
+                            || usage[0] == 0x00010008UL))
                 padDepth = depth;
             nUsage = 0; haveRange = 0;
             break;
@@ -182,8 +185,19 @@ int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
         }
     }
 
+    if (mouse) return map->x.bit != BT_PAD_NO_FIELD && map->y.bit != BT_PAD_NO_FIELD;
     return map->nButtons > 0 || map->hat.bit != BT_PAD_NO_FIELD
         || map->x.bit != BT_PAD_NO_FIELD || map->dpad[0].bit != BT_PAD_NO_FIELD;
+}
+
+int BT_PadMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
+{
+    return Parse(desc, len, map, 0);
+}
+
+int BT_MouseMapParse(const unsigned char *desc, unsigned short len, BTPadMap *map)
+{
+    return Parse(desc, len, map, 1);
 }
 
 unsigned short BT_PadCollect(unsigned char *buf, unsigned short cap, unsigned short at,
@@ -259,6 +273,23 @@ static int Read(const BTPadField *f, const unsigned char *p, unsigned short len,
         *v = (long)raw - (long)(1UL << f->size);
     else
         *v = (long)raw;
+    return 1;
+}
+
+int BT_MouseMapDecode(const BTPadMap *map, const unsigned char *p, unsigned short len,
+                      BTMouseReport *out)
+{
+    long  x, y, v;
+    short i;
+    if (map == 0 || p == 0 || out == 0
+        || !Read(&map->x, p, len, &x) || !Read(&map->y, p, len, &y)) return 0;
+    out->dx       = (short)x;
+    out->dy       = (short)y;
+    out->hasWheel = (short)Read(&map->wheel, p, len, &v);
+    out->wheel    = (short)(out->hasWheel ? v : 0);
+    out->buttons  = 0;
+    for (i = 0; i < 3; i++)
+        if (Read(&map->button[i], p, len, &v) && v != 0) out->buttons |= (unsigned char)(1 << i);
     return 1;
 }
 

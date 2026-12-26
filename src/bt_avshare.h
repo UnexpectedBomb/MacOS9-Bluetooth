@@ -47,8 +47,11 @@ enum {
     kAvLogBattery,          /* percent */
     kAvLogRemote,           /* the buttons' channel: status; 0x100 closed */
     kAvLogButton,           /* the AVRCP operation */
-    kAvLogPlayer            /* 1 iTunes is not running; 0x10000 | the answer of AESend */
+    kAvLogPlayer,           /* 1 iTunes is not running; 0x10000 | the answer of AESend */
+    kAvLogTouch,            /* a mouse asked for its fingers: the HIDP answer, 0 = yes */
+    kAvLogScroll            /* one of these, the first time only */
 };
+enum { kScrollReady = 1, kScrollShared, kScrollDone, kScrollMissed, kScrollNoBar, kScrollOutside };
 
 typedef struct {
     unsigned long magic, version;

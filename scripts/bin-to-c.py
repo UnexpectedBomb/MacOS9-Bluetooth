@@ -4,7 +4,7 @@ import sys
 
 data = open(sys.argv[1], 'rb').read()
 name = sys.argv[3]
-assert data[:12] == b'Joy!peffpwpc', 'not a PowerPC PEF'
+assert data and (name != 'kSoundCode' or data[:12] == b'Joy!peffpwpc'), 'not a PowerPC PEF'
 with open(sys.argv[2], 'w') as f:
     f.write('extern const unsigned char %s[];\nextern const unsigned long %sSize;\n' % (name, name))
     f.write('const unsigned long %sSize = %d;\n' % (name, len(data)))

@@ -48,6 +48,8 @@
 #include "bt_bootreport.h"
 #include "bt_hidident.h"
 #include "bt_padshare.h"
+#include "bt_scroll.h"
+#include "bt_wheel.h"
 #include "bt_avshare.h"
 #include "bt_a2dp.h"
 #include "bt_inject.h"   /* M5 step 2c: key -> Mac OS event */
@@ -1763,6 +1765,7 @@ typedef struct {
     unsigned long isKeyboard;   /* learned from the first report that decodes     */
     unsigned long isMouse;
     unsigned long isPad;
+    unsigned long isPointer;    /* by its class of device; isMouse is by what it sent */
     unsigned long reports;
     unsigned char batDone;      /* v15.2: battery chain has been run for this device */
     unsigned long conHandle;    /* v15.5: HCI handle, so Mode_Change can be attributed */
@@ -1826,7 +1829,10 @@ static short HidDevSlotForHandle(unsigned long h)
 
 static BTPadMap        gPadMap[kHidDevSlots];
 static BTKeyState      gPadState[kHidDevSlots];  /* so a pad never releases a keyboard's keys */
-static unsigned char   gPadMapOk[kHidDevSlots], gPadTries[kHidDevSlots];
+static unsigned char   gPadMapOk[kHidDevSlots], gPadTries[kHidDevSlots];    /* mice too */
+static BTTouch         gTouch[kHidDevSlots];
+static unsigned char   gTouchTries[kHidDevSlots];
+static unsigned long   gTouchMs[kHidDevSlots], gTouchCid;
 static unsigned char   gPadAttr[kPadAttrBytes];
 static unsigned short  gPadAttrLen;              /* set once the whole value is in */
 static bd_addr_t       gPadAskAddr;
@@ -1846,6 +1852,12 @@ static int CodIsPad(unsigned long cod)
 {
     unsigned long kind = (cod >> 2) & 0x0FUL;
     return ((cod >> 8) & 0x1FUL) == 5 && (cod & 0xC0UL) == 0 && (kind == 1 || kind == 2);
+}
+
+/* Major class 5, a pointer and not also a keyboard. */
+static int CodIsPointer(unsigned long cod)
+{
+    return ((cod >> 8) & 0x1FUL) == 5 && (cod & 0xC0UL) == 0x80;
 }
 
 /* The class of device last seen for an address: when it paged us, or in a scan. */
@@ -1914,10 +1926,12 @@ static void pad_sdp_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t
         for (i = 0; i < kHidDevSlots; i++) {
             const unsigned char *desc;
             unsigned short n;
-            if (gHidDev[i].cid == 0 || !gHidDev[i].isPad || gPadMapOk[i]
+            if (gHidDev[i].cid == 0 || !(gHidDev[i].isPad || gHidDev[i].isPointer) || gPadMapOk[i]
                 || memcmp(gHidDev[i].addr, gPadAskAddr, sizeof(bd_addr_t)) != 0) continue;
             n = BT_PadFindDescriptor(gPadAttr, gPadAttrLen, &desc);
-            if (n != 0 && BT_PadMapParse(desc, n, &gPadMap[i])) {
+            if (n != 0 && !gHidDev[i].isPad) {
+                gPadMapOk[i] = (unsigned char)BT_MouseMapParse(desc, n, &gPadMap[i]);
+            } else if (n != 0 && BT_PadMapParse(desc, n, &gPadMap[i])) {
                 gPadMapOk[i] = 1;
                 PadPublish(i);
             }
@@ -1975,6 +1989,9 @@ static void HidDevClaim(unsigned long cid, const bd_addr_t addr)
             gHidDev[i].isKeyboard = 0;
             gHidDev[i].isMouse    = 0;
             gHidDev[i].isPad      = CodIsPad(CodForAddr(addr)) ? 1UL : 0UL;
+            gHidDev[i].isPointer  = CodIsPointer(CodForAddr(addr)) ? 1UL : 0UL;
+            memset(&gTouch[i], 0, sizeof(gTouch[i]));
+            gTouchTries[i] = 0;
             gPadMapOk[i] = 0;
             gPadShare.pad[i].hi = gPadShare.pad[i].lo = 0;
             gPadTries[i] = 0;
@@ -2242,12 +2259,48 @@ static void PadReport(short sl, const unsigned char *rep, unsigned short n)
     }
 }
 
+/* A mouse with fingers on it tells of them only when asked: feature report F1, 02 01. */
+static void TouchAsk(short sl, unsigned short n)
+{
+    static const uint8_t kFingers[2] = { 0x02, 0x01 };      /* kept by pointer until sent */
+    unsigned long now = (unsigned long)hal_time_ms();
+    if (n > 9 || gTouchTries[sl] >= 3
+        || (gTouchTries[sl] != 0 && now - gTouchMs[sl] < 1000UL)) return;
+    if (hid_host_send_set_report((uint16_t)gHidDev[sl].cid, HID_REPORT_TYPE_FEATURE, 0xF1,
+                                 kFingers, sizeof kFingers) != ERROR_CODE_SUCCESS) return;
+    gTouchTries[sl]++;
+    gTouchMs[sl] = now;
+    gTouchCid = gHidDev[sl].cid;
+}
+
+/* Every mouse lays its report out its own way too, and a long one looks like a keyboard's: so
+ * one that says it is a mouse is read by its own descriptor. Returns 1 with *mo filled, -1 if
+ * the report is a mouse's but tells nothing, 0 to try the fixed layouts. */
+static int PointerReport(short sl, const unsigned char *rep, unsigned short n, BTMouseReport *mo)
+{
+    int pct;
+    if (sl < 0) return 0;
+    if (BT_IsTouchMouse(rep, n)) { TouchAsk(sl, n); return BT_DecodeMouseReport(rep, n, mo); }
+    if (!gHidDev[sl].isPointer || n < 3 || rep[0] != 0xA1) return 0;
+    if ((n == 4 && rep[1] == BT_RID_MAGIC_BATTERY) || (n == 5 && rep[1] == 0x02)) return 0;
+    if (!gPadMapOk[sl]) {
+        PadAsk(sl);
+        return (n <= 5 && gPadTries[sl] >= kPadMaxTries) ? 0 : -1;
+    }
+    pct = BT_PadBattery(&gPadMap[sl], rep, n);
+    if (pct >= 0) BatPublish(sl, (unsigned char)pct);
+    return BT_MouseMapDecode(&gPadMap[sl], rep, n, mo) ? 1 : -1;
+}
+
 static void BhRecordReport(unsigned long cid,
                            const unsigned char *rep, unsigned short n)
 {
+    BTMouseReport mo;
+    int           pointer;
     {
         short psl = HidDevSlotForCid(cid);
         if (psl >= 0 && gHidDev[psl].isPad) { PadReport(psl, rep, n); return; }
+        pointer = PointerReport(psl, rep, n, &mo);
     }
     /* ★★★★★★ M5 STEP 1: THE REPORT-PROTOCOL DECODER, LIVE.
      *
@@ -2266,7 +2319,7 @@ static void BhRecordReport(unsigned long cid,
     {
         BTHidReport r;
         gHidDecodeRc = 0x100UL |
-        (unsigned long)BT_DecodeHidReport(rep, n, &r);
+        (unsigned long)(pointer != 0 ? 0 : BT_DecodeHidReport(rep, n, &r));
 
         /* ★★★ THE MOUSE PATH, for the A1015. Tried only when the KEYBOARD decoder has
          * refused the report, which keeps one rule: a report is a mouse report because
@@ -2286,8 +2339,7 @@ static void BhRecordReport(unsigned long cid,
          * the block, where BTCheck prints them. ONE run then names the real format
          * instead of another round of guessing. */
         if ((gHidDecodeRc & 0xFFUL) == 0) {
-            BTMouseReport mo;
-            if (BT_DecodeMouseReport(rep, n, &mo)) {
+            if (pointer > 0 || (pointer == 0 && BT_DecodeMouseReport(rep, n, &mo))) {
                 /* ⭐ THE DEVICE TOLD US WHAT IT IS. Roles are learned here rather than
                  * looked up from a class of device, so the label can never disagree with
                  * the data actually arriving on this cid. */
@@ -2319,6 +2371,10 @@ static void BhRecordReport(unsigned long cid,
                 gMouseAbsDy += (unsigned long)(mo.dy < 0 ? -mo.dy : mo.dy);
                 gMouseHeld = mo.buttons;
                 BT_InjectMouse(mo.dx, mo.dy, PointerButtons(), mo.wheel);
+                if (mo.wheel != 0)
+                    BT_ScrollBy((short)(mo.wheel > 10 ? 30 : mo.wheel < -10 ? -30
+                                        : mo.wheel * BT_LINES_PER_NOTCH));
+                else if (sl >= 0) BT_ScrollBy(BT_TouchLines(&gTouch[sl], rep, n));
             } else if (n == 4 && rep[0] == 0xA1 && rep[1] == BT_RID_MAGIC_BATTERY) {
                 /* Magic Mouse 2 battery: A1 90 flags percent, sent unasked. It does not
                  * answer the GET_REPORT the scheduler uses. */
@@ -4767,6 +4823,8 @@ static void hid_host_evt_handler(uint8_t type, uint16_t ch, uint8_t *packet,
          * nothing came back -- look at the control channel, not at the report ID. */
         gLedRsp = 0x100UL | (unsigned long)
             hid_subevent_set_report_response_get_handshake_status(packet);
+        if ((unsigned long)hid_subevent_set_report_response_get_hid_cid(packet) == gTouchCid)
+            BT_AvLog(kAvLogTouch, gLedRsp & 0xFFUL);
         break;
 
     case HID_SUBEVENT_DESCRIPTOR_AVAILABLE:

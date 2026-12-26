@@ -45,6 +45,18 @@ add_custom_command(OUTPUT bt_sound_code.c
             bt_sound_code.c kSoundCode
     DEPENDS BluetoothSoundLib ${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin-to-c.py)
 
+# The scrolling code is 68K: built by the other half of Retro68, and carried as bytes too.
+get_filename_component(RETRO68_TOOLCHAINS ${CMAKE_TOOLCHAIN_FILE} DIRECTORY)
+set(TOOLCHAIN_68K ${RETRO68_TOOLCHAINS}/../../m68k-apple-macos/cmake/retro68.toolchain.cmake)
+file(GLOB SCROLL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/scroll/*)
+add_custom_command(OUTPUT bt_scroll_code.c
+    COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/scroll -B scroll68k
+            -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_68K}
+    COMMAND ${CMAKE_COMMAND} --build scroll68k
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin-to-c.py scroll68k/ScrollHook.flt
+            bt_scroll_code.c kScrollCode
+    DEPENDS ${SCROLL_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin-to-c.py)
+
 add_library(OS9BTProbe SHARED
     src/bt_probe.c
     src/bt_hci_m1.c              # M1's parser: compiled, no longer started
@@ -63,8 +75,11 @@ add_library(OS9BTProbe SHARED
     src/bt_handsfree.c
     src/bt_remote.c
     src/bt_player.c
+    src/bt_wheel.c
+    src/bt_scroll.c
     src/bt_sndreg.c
     ${CMAKE_CURRENT_BINARY_DIR}/bt_sound_code.c
+    ${CMAKE_CURRENT_BINARY_DIR}/bt_scroll_code.c
     ${SBC_SOURCES}
     # M5 step 2c: the Toolbox half of injection. ⚠ NOT host-testable, deliberately
     # thin -- everything provable off-target lives in bt_bootreport.c instead.

@@ -77,6 +77,7 @@ FILES = ARGV or ['src/bt_probe.c', 'src/bt_hci_m1.c',
                  'src/bt_bootreport.c', 'src/bt_padmap.c',
                  'src/bt_avstream.c', 'src/bt_a2dp.c',
                  'src/bt_handsfree.c', 'src/bt_remote.c', 'src/bt_player.c',
+                 'src/bt_wheel.c', 'src/bt_scroll.c',
                  # ⚠⚠ M5's INJECTOR, AND IT IS THE FILE THIS AUDIT MATTERS MOST FOR.
                  # It writes low memory and calls PostEvent / KeyTranslate / TickCount
                  # from SECONDARY INTERRUPT LEVEL. That is legal -- Apple's own OS 9 USB
