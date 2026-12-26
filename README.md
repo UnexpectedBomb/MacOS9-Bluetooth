@@ -50,7 +50,7 @@ your own, kept for that pad.
 
 ## Headphones and speakers
 
-Pair them in the control panel (there is no passkey to type; theirs must be 0000, as nearly
+Pair them in the control panel (there is no passkey to type; 0000 is tried first, as nearly
 all are). **Bluetooth Audio** then works as an output in the Sound control panel, for
 everything that plays through the Sound Manager. It is chosen by itself when the headphones
 connect.
@@ -135,10 +135,9 @@ error and no other symptom.
   USB 2.0 (EHCI) extension on a G4 MDD FW800, with a ROM that leaves the Bluetooth module's
   USB port to Mac OS.
 
-- **Gamepads and headphones pair with passkey 0000 only.**
+- Gamepads and headphones with a fixed passkey pair if it is 0000, 1234, 1111 or 8888. Each
+  attempt after a refused one uses the next, so it can take four. Only 0000 was tested.
 - A gamepad's battery level may be missing: the SN30 Pro refuses the request for it.
-- The control panel's Status column follows two connected devices at a time; a third can read
-  as disconnected while it works.
 - A program that was already playing when headphones connect for the first time has to be
   reopened to play on them. Mac OS says the same when an output is chosen by hand.
 - **Not tested with sound:** sleep and wake, using the mouse while the Mac calls back headphones

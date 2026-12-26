@@ -772,7 +772,7 @@ unsigned long gBlockDrops;    /* reconnections refused because of it */
 /* ⚠ Up here, not next to the registry it belongs to: BT_SampleLiveConns below
  * needs it, and that function comes first in this file. */
 #define kHidDevSlots 2
-#define kLiveSlots 2
+#define kLiveSlots 4      /* as many as MAX_NR_HCI_CONNECTIONS */
 unsigned long gLiveCount, gLiveAddr[kLiveSlots][2];
 
 /* ★★★★★★ v13.0: ASK THE DEVICE ITS OWN NAME.
@@ -792,11 +792,12 @@ unsigned long gLiveCount, gLiveAddr[kLiveSlots][2];
  * ⚠ 24 characters, not 248. The HCI event carries up to 248 bytes and the block cannot
  * afford that per device; 24 covers "Apple Wireless Keyboard" and "Pixel 7 Pro" with
  * room to spare, and the panel is what displays it. */
-#define kNameSlots 2
+#define kNameSlots 8      /* as many as there can be link keys; loaded from the names file */
 #define kNameChars 24
 unsigned long gNameCount;
 unsigned long gNameAddr[kNameSlots][2];
 unsigned char gNameText[kNameSlots][kNameChars];
+static unsigned char gNameFresh[kNameSlots];    /* told in this session, not only remembered */
 unsigned long gNameReqs, gNameOks, gNameDeferred;
 /* v13.1: the stuck-inquiry recovery, and whether it worked. */
 unsigned long gInqRetries, gInqRecovered;
@@ -812,8 +813,8 @@ static int NameSlotFor(unsigned long hi, unsigned long lo)
 void BT_RequestNameIfUnknown(unsigned long hi, unsigned long lo)
 {
     bd_addr_t a;
-    if (NameSlotFor(hi, lo) >= 0) return;          /* already asked and answered */
-    if (gNameCount >= kNameSlots) return;
+    int had = NameSlotFor(hi, lo);
+    if (had >= 0 && gNameFresh[had]) return;       /* already asked and answered */
     /* ⚠⚠⚠ NEVER WHILE AN INQUIRY IS RUNNING, AND THIS COST A WORKING STACK.
      *
      * v13.0 asked for the name from Connection Complete without considering that a
@@ -842,8 +843,65 @@ void BT_RequestNameIfUnknown(unsigned long hi, unsigned long lo)
     (void)gap_remote_name_request(a, 0, 0);
 }
 
+/* Two devices can connect at once and the controller takes one request at a time, and none
+ * during a scan: whoever is connected and has not answered yet is asked again. */
+static void AskNamesAgain(void)
+{
+    static unsigned long last;
+    unsigned long now = (unsigned long)hal_time_ms(), i;
+    if (now - last < 5000UL || gNameReqs - gNameOks >= 30) return;
+    for (i = 0; i < gLiveCount && i < kLiveSlots; i++) {
+        int sl = NameSlotFor(gLiveAddr[i][0], gLiveAddr[i][1]);
+        if ((gLiveAddr[i][0] | gLiveAddr[i][1]) == 0 || (sl >= 0 && gNameFresh[sl])) continue;
+        last = now;
+        BT_RequestNameIfUnknown(gLiveAddr[i][0], gLiveAddr[i][1]);
+        return;
+    }
+}
+
+/* Keeps a name just told. Returns 1 if that is news for the file. */
+static int NameKeep(unsigned long hi, unsigned long lo, const unsigned char *text)
+{
+    int sl = NameSlotFor(hi, lo);
+    unsigned int i;
+    if (sl >= 0) {
+        gNameFresh[sl] = 1;
+        if (memcmp(gNameText[sl], text, kNameChars) == 0) return 0;
+        memcpy(gNameText[sl], text, kNameChars);
+        return 1;
+    }
+    if (gNameCount >= kNameSlots) {                 /* full: the oldest goes */
+        for (i = 1; i < kNameSlots; i++) {
+            gNameAddr[i - 1][0] = gNameAddr[i][0];
+            gNameAddr[i - 1][1] = gNameAddr[i][1];
+            memcpy(gNameText[i - 1], gNameText[i], kNameChars);
+            gNameFresh[i - 1] = gNameFresh[i];
+        }
+        gNameCount = kNameSlots - 1;
+    }
+    gNameAddr[gNameCount][0] = hi;
+    gNameAddr[gNameCount][1] = lo;
+    memcpy(gNameText[gNameCount], text, kNameChars);
+    gNameFresh[gNameCount] = 1;
+    gNameCount++;
+    return 1;
+}
+
 /* Defined with the registry, far below; BT_SampleLiveConns needs it here. */
 static int HidDevAddrAt(short i, unsigned long *hi, unsigned long *lo);
+
+/* Once each: a device can be an open channel, the last peer and a pager at the same time. */
+static void AddLive(unsigned long hi, unsigned long lo)
+{
+    unsigned long j;
+    if ((hi == 0 && lo == 0) || gLiveCount >= kLiveSlots) return;
+    for (j = 0; j < gLiveCount; j++)
+        if (gLiveAddr[j][0] == hi && gLiveAddr[j][1] == lo) return;
+    if (BT_ConnHandleForAddr(hi, lo) == 0) return;
+    gLiveAddr[gLiveCount][0] = hi;
+    gLiveAddr[gLiveCount][1] = lo;
+    gLiveCount++;
+}
 
 void BT_SampleLiveConns(void)
 {
@@ -869,39 +927,14 @@ void BT_SampleLiveConns(void)
      * own connection list rather than trusted as a shadow, same as the others. */
     {
         short r;
-        for (r = 0; r < kHidDevSlots && gLiveCount < kLiveSlots; r++) {
+        for (r = 0; r < kHidDevSlots; r++) {
             unsigned long hi, lo;
-            unsigned int j; int dup = 0;
-            if (!HidDevAddrAt(r, &hi, &lo)) continue;
-            for (j = 0; j < gLiveCount; j++)
-                if (gLiveAddr[j][0] == hi && gLiveAddr[j][1] == lo) { dup = 1; break; }
-            if (dup) continue;
-            if (BT_ConnHandleForAddr(hi, lo) == 0) continue;
-            gLiveAddr[gLiveCount][0] = hi;
-            gLiveAddr[gLiveCount][1] = lo;
-            gLiveCount++;
+            if (HidDevAddrAt(r, &hi, &lo)) AddLive(hi, lo);
         }
     }
-    if (gConnPeerHi || gConnPeerLo) {
-        if (BT_ConnHandleForAddr(gConnPeerHi, gConnPeerLo) != 0
-            && gLiveCount < kLiveSlots) {
-            gLiveAddr[gLiveCount][0] = gConnPeerHi;
-            gLiveAddr[gLiveCount][1] = gConnPeerLo;
-            gLiveCount++;
-        }
-    }
-    for (i = 0; i < gPagedCount && i < kPagedSlots && gLiveCount < kLiveSlots; i++) {
-        unsigned long hi = gPagedAddr[i][0], lo = gPagedAddr[i][1];
-        unsigned int j; int dup = 0;
-        if (hi == 0 && lo == 0) continue;
-        for (j = 0; j < gLiveCount; j++)
-            if (gLiveAddr[j][0] == hi && gLiveAddr[j][1] == lo) { dup = 1; break; }
-        if (dup) continue;
-        if (BT_ConnHandleForAddr(hi, lo) == 0) continue;
-        gLiveAddr[gLiveCount][0] = hi;
-        gLiveAddr[gLiveCount][1] = lo;
-        gLiveCount++;
-    }
+    AddLive(gConnPeerHi, gConnPeerLo);
+    for (i = 0; i < gPagedCount && i < kPagedSlots; i++) AddLive(gPagedAddr[i][0], gPagedAddr[i][1]);
+    AskNamesAgain();
 }
 
 void BT_SetBlocked(unsigned long hi, unsigned long lo, int on)
@@ -1349,6 +1382,20 @@ unsigned long gSecReqs;
  * only assigns a few fields and calls gap_pairing_set_state_and_run. No allocation,
  * no File Manager, no blocking -- the same shape as the gap_ssp_* and
  * gap_request_security_level calls this handler already makes. */
+
+/* What headphones and gamepads, which nobody can type on, have as a fixed passkey. One that
+ * is refused makes way for the next, at the next pairing. Literals: see above. */
+static const char *const kFixedPins[] = { kBTLegacyPin, "1234", "1111", "8888" };
+static unsigned long gPinDevHi, gPinDevLo;      /* whose turn it is */
+static int           gPinTurn, gPinWaits;       /* gPinWaits: answered, no verdict yet */
+
+/* 0x05: the two sides had different passkeys. Any other end says nothing about it. */
+static void PinVerdict(unsigned char status)
+{
+    if (gPinWaits && status == ERROR_CODE_AUTHENTICATION_FAILURE)
+        gPinTurn = (gPinTurn + 1) % (int)(sizeof kFixedPins / sizeof kFixedPins[0]);
+    gPinWaits = 0;
+}
 
 unsigned long gPinAnswered;   /* PIN requests we actually answered              */
 unsigned long gPinRespRc;     /* 0x100 | gap_pin_code_response return           */
@@ -2906,8 +2953,18 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         /* ⚠ Answer EVERY request. No latching guard: a device may ask more than once
          * in one pairing, and refusing the second ask would be the shape of bug
          * [[feedback_guards_must_not_latch]] warns about. Counted instead. */
-        gPinRespRc = 0x100UL | (unsigned long)
-                     (gap_pin_code_response(paddr, kBTLegacyPin) & 0xFF);
+        {
+            const char   *pin = kBTLegacyPin;
+            unsigned long cod = CodForAddr(paddr);
+            if (BT_CodIsAudio(cod) || CodIsPad(cod)) {
+                if (gPinDevHi != gPinAddrHi || gPinDevLo != gPinAddrLo) gPinTurn = 0;
+                gPinDevHi = gPinAddrHi;
+                gPinDevLo = gPinAddrLo;
+                pin = kFixedPins[gPinTurn];
+                gPinWaits = 1;
+            }
+            gPinRespRc = 0x100UL | (unsigned long)(gap_pin_code_response(paddr, pin) & 0xFF);
+        }
         gPinAnswered++;
         BT_StackPoll((unsigned long)hci_get_state());
         break;
@@ -3000,11 +3057,11 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         hci_event_remote_name_request_complete_get_bd_addr(packet, who);
         hi = ((unsigned long)who[0] << 16) | ((unsigned long)who[1] << 8) | who[2];
         lo = ((unsigned long)who[3] << 16) | ((unsigned long)who[4] << 8) | who[5];
-        if (NameSlotFor(hi, lo) < 0 && gNameCount < kNameSlots) {
+        {
+            unsigned char text[kNameChars];
             const char *nm = hci_event_remote_name_request_complete_get_remote_name(packet);
             unsigned int k;
-            gNameAddr[gNameCount][0] = hi;
-            gNameAddr[gNameCount][1] = lo;
+            memset(text, 0, sizeof(text));
             /* ⚠ BOUNDED COPY FROM AN EVENT BUFFER. The name field is up to 248 bytes
              * and is NOT guaranteed NUL-terminated by the controller -- the spec pads
              * with zeros but a short or hostile answer must not walk off the end.
@@ -3023,18 +3080,18 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
                 unsigned short srcLen = 0;
                 while (srcLen < 248 && nm[srcLen] != 0) srcLen++;
                 k = (unsigned int)BT_Utf8ToMacRoman((const unsigned char *)nm, srcLen,
-                                                    gNameText[gNameCount],
+                                                    text,
                                                     (unsigned short)(kNameChars - 1));
             }
-            gNameText[gNameCount][k] = 0;
-            gNameCount++;
+            text[k] = 0;
             gNameOks++;
+            if (k == 0) break;
             /* ★ Put it where the CSM can read it. Interrupt-safe: a dirty flag plus
              * BT_DeferRequest, which only ENQUEUES -- the File Manager write happens at
              * task level in BT_NamesFlushIfDirty. ⚠ ASKING for the hop is the point:
              * v14.2 marked the battery dirty and never requested one, and the file was
              * never written. */
-            BT_NamesNote();
+            if (NameKeep(hi, lo, text)) BT_NamesNote();
         }
         break;
     }
@@ -3080,6 +3137,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
      * attempts is itself the finding: nothing re-paired, so the controller was
      * expected to use a key it already holds. */
     case HCI_EVENT_LINK_KEY_NOTIFICATION:
+        gPinWaits = 0;
         gLkNotifs++;
 #if kHidOutgoingConnect
         /* ★★★★★★ A NEW BOND EXISTS, AND THIS IS THE EVENT THAT SAYS SO ON THIS STACK.
@@ -3241,6 +3299,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
          * this row as NOT RECEIVED and looked like a failure. Kept because the A1016
          * keyboard may well use the legacy flow at M3; read it together with
          * SIMPLE_PAIRING_COMPLETE below, never on its own. */
+        PinVerdict(hci_event_authentication_complete_get_status(packet));
         gAuthComps++;                /* v6.6: the COUNT, so 8 attempts are visible */
         gAuthComplete = 0x100UL | (unsigned long)
                         hci_event_authentication_complete_get_status(packet);
@@ -3321,6 +3380,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel,
         gDiscHandle = (unsigned long)
                       hci_event_disconnection_complete_get_connection_handle(packet);
         BT_AvLinkDown(gDiscHandle, (unsigned char)gDiscReason);
+        PinVerdict((unsigned char)gDiscReason);
         /* ★ Let the ACL reader park. With no link there is nothing to receive, and
          * run 51 measured what polling an idle bulk-IN pipe costs on this stack:
          * 286 refused re-arms and 285 required stall clears, per session, at
