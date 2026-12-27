@@ -2280,6 +2280,7 @@ static void ConfigStepAny (USBPB *pb);
  * calls the finisher from three different terminator paths. */
 static void FinishIfaceScan(void);
 static void ArmAclRead    (void);
+static void ArmIntRead    (void);
 static void AclInCompletion  (USBPB *pb);
 static void AclOutCompletion (USBPB *pb);
 static void ConfigDone    (void);
@@ -2294,6 +2295,16 @@ static void    ClearStall(USBPipeRef pipe, short whichCounter);
  * file-scope static cannot be forward-declared. Set by ProbeNotify on device removal
  * and cleared on every new bind; see the long note at ClearStall. */
 static Boolean gDeviceGone = false;
+
+/* ---- sleep ---- see BT_DropForSleep and BT_SleepTick */
+static volatile int  gSleepDrop;           /* the timer is dropping links for a sleep      */
+static int           gWakeLook;            /* timer ticks left before the readers' check   */
+static int           gCreditLook;          /* and before that of the lost answer           */
+volatile int         gBtSleeping;          /* from the demand to that check                */
+static unsigned long gWakeIntSeen, gWakeAclSeen;       /* completions at the wake          */
+static unsigned long gIntDone, gAclDone;               /* completions, all of them         */
+static Boolean       gAclReadOut;          /* see ArmAclRead */
+static volatile int  gIntKick, gAclKick;   /* 1 aborted by us, 2 to be armed again         */
 
 /* ⚠ How many ACL links the controller currently reports. The ACL reader is only
  * re-armed while this is nonzero -- see the long note in AclInCompletion. Maintained
@@ -3041,6 +3052,38 @@ static void BT_ServiceMailbox(void)
     }
 }
 
+/* Every 10 ms, from the pump timer, so that BTstack is only ever entered from there and
+ * from the completions.
+ *
+ * The check after a wake: on the iBook G4 the module still answered commands, but the
+ * reads posted before the sleep never completed, with no error (2026-12-27). A reader that
+ * has completed nothing a second after the wake has its read taken back and posted again. An idle reader looks the same, and taking its read back loses nothing: the
+ * module keeps what it has until it is asked. Posted again a tick later, not in the
+ * completion, which may run inside the abort. */
+static void BT_SleepTick(void)
+{
+    /* Links down and no command waiting for its answer, for three turns in a row. */
+    if (gSleepDrop) {
+        if (BT_DropForSleep() != 0 || !BT_CommandsQuiet()) gSleepDrop = 1;
+        else if (++gSleepDrop > 3) gSleepDrop = 0;
+    }
+    /* Later than the reads: an answer the module still holds comes first. */
+    if (gCreditLook > 0 && --gCreditLook == 0) { gBtSleeping = 0; BT_CreditAfterSleep(); }
+    if (gWakeLook > 0 && --gWakeLook == 0) {
+        if (gIntPipe != 0 && gIntDone == gWakeIntSeen) {
+            gIntKick = 1;
+            if (USBAbortPipeByReference(gIntPipe) != noErr && gIntKick == 1) gIntKick = 0;
+        }
+        if (gBulkIn != 0 && gAclReadOut && gAclDone == gWakeAclSeen) {
+            gAclKick = 1;
+            if (USBAbortPipeByReference(gBulkIn) != noErr && gAclKick == 1) gAclKick = 0;
+        }
+        return;
+    }
+    if (gIntKick == 2) { gIntKick = 0; ArmIntRead(); }
+    if (gAclKick == 2) { gAclKick = 0; ArmAclRead(); }
+}
+
 /* ⚠⚠ ROOTED IN scripts/level-audit.py IN THIS COMMIT. Every SecondaryInterruptHandler2
  * gets rooted where it is created; "it only pumps" is exactly the exception that
  * erodes the habit. This one reaches BTstack and the USB transport, so it is the most
@@ -3059,6 +3102,7 @@ static OSStatus bt_pump_timer_sih(void *p1, void *p2)
     if (gDevice == kNoDeviceRef) { gTimerBail |= 4; return noErr; }
     if (gCB == NULL)             { gTimerBail |= 8; return noErr; }
 
+    BT_SleepTick();
     /* The timer fires every 10 ms for the sake of sound; the rest wants 100. */
     BT_AvTick();
     {
@@ -3071,6 +3115,7 @@ static OSStatus bt_pump_timer_sih(void *p1, void *p2)
     }
 
     gTimerRuns++;
+    BT_CommandWatch();
     BT_ServiceMailbox();
     /* btwake1: the module's remote wakeup, one request per tick. See BT_WakePump. */
     BT_WakePump();
@@ -4305,6 +4350,8 @@ static void AclInCompletion(USBPB *pb)
     /* aclread1: this read is over. Cleared FIRST, so the re-arm at the end posts the
      * next one and BT_AclLinkUp can arm a parked reader. */
     gAclReadOut = false;
+    gAclDone++;
+    if (gAclKick == 1 && pb->usbStatus == kUSBAbortedError && !gDeviceGone) gAclKick = 2;
     Bump(kWAclInComp);
     Note(kWAclInStatus, (unsigned long)pb->usbStatus);
     Note(kWAclInCount,  (unsigned long)pb->usbActCount);
@@ -4569,6 +4616,8 @@ static void IntCompletion(USBPB *pb)
      * this line. The slot arithmetic and its clamp are gone with the experiment. */
     UInt8 *evt = gEvent;
 
+    gIntDone++;
+    if (gIntKick == 1 && pb->usbStatus == kUSBAbortedError && !gDeviceGone) gIntKick = 2;
     Bump(kWIntComp);
     Note(kWIntStatus, (unsigned long)pb->usbStatus);
     Note(kWIntStatusFull, (unsigned long)pb->usbStatus);
@@ -4635,7 +4684,13 @@ static void IntCompletion(USBPB *pb)
      * shows the re-arm failing with kUSBUnknownPipeErr, which means completions were
      * arriving with statuses OTHER than kUSBAbortedError after the device had been
      * removed, and each one re-armed a dead pipe. gDeviceGone closes that. */
-    if (pb->usbStatus != kUSBAbortedError && !gDeviceGone) {
+    if (pb->usbStatus != kUSBAbortedError && !gDeviceGone) ArmIntRead();
+}
+
+static void ArmIntRead(void)
+{
+    UInt8 *evt = gEvent;
+    {
         OSStatus err;
 
         /* ⚠⚠ THE COMPLETION-STATUS CLEAR IS GONE, for the same reason as the ACL
@@ -4646,7 +4701,7 @@ static void IntCompletion(USBPB *pb)
          * The clear now happens only where r23's evidence actually put it -- on a
          * RE-ARM THAT IS REFUSED, below. That path was already here and already
          * correct; the redundant one above it was doing the damage. */
-        if (pb->usbStatus == kUSBNotRespondingErr && pb->usbActCount == 0)
+        if (gIntPB.usbStatus == kUSBNotRespondingErr && gIntPB.usbActCount == 0)
             Bump(kWIntEmptyReads);
 
         gIntPB.usbBuffer   = evt;
@@ -5661,6 +5716,16 @@ static OSStatus ProbeNotify(UInt32 notification, void *pointer, UInt32 refCon)
             /* btwake1: the first thing the module delivers from here on is what it had
              * to say when the Mac woke. Plain stores. */
             BT_WakeRecDemand();
+            /* The links go down in the timer and the completions; this only gives them the
+             * time, 0.6 s at most. */
+            if (gTimerLive && !gDeviceGone) {
+                unsigned long from = (unsigned long)hal_time_ms();
+                gWakeLook   = gCreditLook = 0;
+                gBtSleeping = 1;
+                gSleepDrop  = 1;
+                while (gSleepDrop && (unsigned long)hal_time_ms() - from < 600UL) { }
+                gSleepDrop = 0;
+            }
         }
         return noErr;
     }
@@ -5677,6 +5742,10 @@ static OSStatus ProbeNotify(UInt32 notification, void *pointer, UInt32 refCon)
          * wakeup before re-applying it -- did the arming survive the sleep? */
         BT_WakeRecWake();
         gWakeAfterDelay = 30UL;
+        gWakeIntSeen = gIntDone;
+        gWakeAclSeen = gAclDone;
+        gWakeLook    = 100;      /* a second */
+        gCreditLook  = 150;
     }
     Bump(kWNotifyOther);
     return noErr;

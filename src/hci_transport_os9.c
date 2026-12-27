@@ -141,6 +141,19 @@ static void (*gPacketHandler)(uint8_t packet_type, uint8_t *packet, uint16_t siz
  * BONDING_SEND_AUTHENTICATE_REQUEST and re-fire an auth request).
  * ⚠ Counted in gSynthRrsf like every synthetic event, so a fabricated event always has an
  * audit trail; the re-assert counts its own firings separately (bt_btstack.c). */
+/* The controller's "no operation" Command Status: no answer to anything, only a command
+ * credit. For a command whose answer was lost in a sleep: BTstack sends one at a time and
+ * would wait for it for good. */
+void BT_InjectCommandCredit(void)
+{
+    static const unsigned char nop[6] = { 0x0F, 4, 0, 1, 0, 0 };
+    unsigned char ev[6];
+    int i;
+    if (gPacketHandler == NULL) return;
+    for (i = 0; i < 6; i++) ev[i] = nop[i];
+    gPacketHandler(HCI_EVENT_PACKET, ev, sizeof ev);
+}
+
 void BT_InjectSyntheticFeatures(unsigned long handle)
 {
     unsigned char ev[13];

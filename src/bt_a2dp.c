@@ -168,11 +168,21 @@ void BT_AvLinkUp(const unsigned char *a)
     ConnectIn(kAfterLinkMs);
 }
 
+/* The driver is closing the link for a sleep: headphones do not call, so they are called
+ * back after the wake, as when they were out of range. */
+static int gSlept;
+void BT_AvSleep(void)
+{
+    if (gHandle != kNoHandle) gSlept = 1;
+}
+
 void BT_AvLinkDown(unsigned long handle, unsigned char reason)
 {
+    int slept = gSlept;
     if (handle != gHandle) return;
     gHandle = kNoHandle;
-    if (reason != ERROR_CODE_CONNECTION_TIMEOUT) return;    /* somebody closed it */
+    gSlept  = 0;
+    if (reason != ERROR_CODE_CONNECTION_TIMEOUT && !slept) return;    /* somebody closed it */
     Log(kAvLogLinkLost, reason);
     gTries = 0;
     gBack  = 1;
