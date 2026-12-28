@@ -1290,6 +1290,8 @@ void BT_TryScanEnableProbe(void)
      * answers is already answered -- we were plainly reachable -- so there is nothing
      * to lose by standing down and a run to lose by not. */
     if (gLastConnHandle != 0) return;
+    if (gBtSleeping) return;                /* the answer would be lost: BT_CommandsQuiet */
+    if (gScanEnaReads != 0) return;         /* answered once is answered: see BT_CommandWatch */
     if ((tick++ % 50) != 0) return;
     rc = hci_send_cmd(&bt_read_scan_enable);
     gScanEnaRc = 0x100UL | (unsigned long)rc;
@@ -5599,6 +5601,65 @@ int BT_DisconnectByAddr(unsigned long hi, unsigned long lo)
     gDiscReqs++;
     gDiscRc = 0x100UL | (unsigned long)(gap_disconnect((hci_con_handle_t)h) & 0xFF);
     return 1;
+}
+
+/* Before a sleep: gamepads, sound devices and whatever is not an input device lose their
+ * link. A gamepad sends its reports all the time, touched or not: with the module allowed
+ * to wake the Mac, the Mac woke at once, and Bluetooth stayed dead (iBook G4, 2026-12-27:
+ * the first packet, 3 ms after the sleep demand, was the pad's). Keyboards and mice keep
+ * theirs, to wake the Mac; a device that was dropped can still call. An input device of
+ * unknown kind counts as a keyboard.
+ * Returns how many such links are still there. Called again every tick until that is 0.
+ * ⚠ Interrupt-level safe: a list walk, and gap_disconnect, which queues. */
+int BT_DropForSleep(void)
+{
+    hci_con_handle_t drop[8];
+    btstack_linked_list_iterator_t it;
+    int n = 0, i;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it) && n < 8) {
+        hci_connection_t *c = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        int keep = 0;
+        if (c->address_type != BD_ADDR_TYPE_ACL) continue;
+        for (i = 0; i < kHidDevSlots; i++)
+            if (gHidDev[i].cid != 0 && !gHidDev[i].isPad
+                && memcmp(gHidDev[i].addr, c->address, sizeof(bd_addr_t)) == 0) keep = 1;
+        if (!keep) drop[n++] = c->con_handle;
+    }
+    if (n != 0) BT_AvSleep();
+    for (i = 0; i < n; i++) (void)gap_disconnect(drop[i]);   /* refused if already under way */
+    return n;
+}
+
+/* Around a sleep. A command whose answer comes while the Mac goes to sleep never gets one:
+ * the iBook's module took a Read_Scan_Enable then, and afterwards every call of the gamepad
+ * went unanswered (Connection Complete 0x10, three times; 2026-12-27). */
+int BT_CommandsQuiet(void)
+{
+    return !gHciReady || hci_can_send_command_packet_now();
+}
+
+extern void BT_InjectCommandCredit(void);
+void BT_CreditAfterSleep(void)
+{
+    if (gHciReady && hci_get_state() == HCI_STATE_WORKING
+        && !hci_can_send_command_packet_now() && BT_CanSendCommand()) BT_InjectCommandCredit();
+}
+
+/* Every 100 ms. BTstack sends one command at a time and waits for its answer for good, so
+ * one lost answer stops everything that needs a command, for one the accepting of calls,
+ * until a restart. Measured on 2026-12-27: Read_Scan_Enable, sent after the second sleep,
+ * never answered; then 18 calls of the gamepad, each ended by the module with 0x10. A
+ * module answers in milliseconds, with a Command Status when the work takes longer: after
+ * three seconds the answer is not coming. */
+void BT_CommandWatch(void)
+{
+    static int stuck;
+    if (gBtSleeping || !gHciReady || hci_get_state() != HCI_STATE_WORKING
+        || hci_can_send_command_packet_now() || !BT_CanSendCommand()) { stuck = 0; return; }
+    if (++stuck < 30) return;
+    stuck = 0;
+    BT_InjectCommandCredit();
 }
 
 int BT_DeleteStoredKey(unsigned long hi, unsigned long lo)

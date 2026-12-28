@@ -9,6 +9,7 @@ void  BT_AvAfterPairing(const unsigned char *addr6);
 void  BT_AvLinkUp(const unsigned char *addr6);              /* an audio device's link came up */
 void  BT_AvLinkDown(unsigned long handle, unsigned char reason);
 void  BT_AvForget(unsigned long hi, unsigned long lo);      /* do not call it back */
+void  BT_AvSleep(void);                 /* the links go down for a sleep: call it back after it */
 unsigned long BT_AvTest(unsigned long hi, unsigned long lo);
 unsigned long BT_AvStop(void);
 void  BT_AvGone(void);                                      /* the adapter or the driver goes */

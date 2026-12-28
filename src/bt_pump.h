@@ -804,6 +804,11 @@ void BT_WriteKeyToController(const unsigned char *addr, const unsigned char *key
  * pulls in, and the signature uses plain bytes precisely so it need not. */
 int  BT_LinkKeyArchive(unsigned long hi, unsigned long lo);
 int  BT_DisconnectByAddr(unsigned long hi, unsigned long lo);
+int  BT_DropForSleep(void);
+int  BT_CommandsQuiet(void);           /* no command is waiting for its answer */
+void BT_CreditAfterSleep(void);        /* give up on an answer lost in a sleep */
+void BT_CommandWatch(void);            /* the same at any time, after 3 s */
+extern volatile int gBtSleeping;
 int  BT_ForgetPager(unsigned long hi, unsigned long lo);
 int  BT_LinkKeyArchivedCount(void);
 /* v12.8: the "stay disconnected" state. One slot, RAM only, cleared by a restart. */
